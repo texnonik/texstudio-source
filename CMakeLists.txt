@@ -1637,6 +1637,8 @@ set(EXPECTED_DATA
   editor/entities_clear/race.png
   editor/entities_clear/vanilla.png
   editor/front.png
+  editor/info_links.txt
+  editor/russian.txt
   editor/speed_arrow.png
   editor/speed_arrow_array.png
   editor/speedup.png
@@ -2408,6 +2410,7 @@ set_src(ENGINE_SHARED GLOB_RECURSE src/engine/shared
   sixup_translate_snapshot.cpp
   snapshot.cpp
   snapshot.h
+  staged_map.h
   storage.cpp
   stun.cpp
   stun.h
@@ -2679,8 +2682,6 @@ if(CLIENT)
     components/freezebars.h
     components/ghost.cpp
     components/ghost.h
-    components/watch_servers.cpp
-    components/watch_servers.h
     components/hud.cpp
     components/hud.h
     components/important_alert.cpp
@@ -2750,9 +2751,10 @@ if(CLIENT)
     components/touch_controls.h
     components/voting.cpp
     components/voting.h
+    components/watch_servers.cpp
+    components/watch_servers.h
     gameclient.cpp
     gameclient.h
-    staged_map_client.cpp
     laser_data.cpp
     laser_data.h
     lineinput.cpp
@@ -2789,6 +2791,7 @@ if(CLIENT)
     sixup_translate_snapshot.cpp
     skin.cpp
     skin.h
+    staged_map_client.cpp
     tooltips.cpp
     tooltips.h
     ui.cpp
@@ -2806,12 +2809,15 @@ if(CLIENT)
     # tidy-alphabetical-start
     auto_map.cpp
     auto_map.h
+    automation.cpp
+    automation.h
     collab.cpp
     collab.h
     component.cpp
     component.h
     doodad_tool.cpp
     doodad_tool.h
+    drag_parts.cpp
     editor.cpp
     editor.h
     editor_action.h
@@ -2836,10 +2842,13 @@ if(CLIENT)
     file_browser.cpp
     file_browser.h
     font_typer.cpp
-    gores_parts.cpp
     font_typer.h
+    gores_parts.cpp
     layer_selector.cpp
     layer_selector.h
+    letter_finder.cpp
+    letter_finder.h
+    map_gen.cpp
     map_grid.cpp
     map_grid.h
     map_object.cpp
@@ -2880,17 +2889,21 @@ if(CLIENT)
     mapitems/map_io.cpp
     mapitems/sound.cpp
     mapitems/sound.h
+    mcp.cpp
+    mcp.h
+    mcp_protocol.cpp
+    mcp_protocol.h
+    mcp_server.cpp
+    mcp_server.h
+    mcp_tools.cpp
+    mcp_tools.h
+    pixel_art.cpp
+    pixel_art.h
     popups.cpp
     prompt.cpp
     prompt.h
     proof_mode.cpp
     proof_mode.h
-    letter_finder.cpp
-    map_gen.cpp
-    drag_parts.cpp
-    letter_finder.h
-    pixel_art.cpp
-    pixel_art.h
     quad_art.cpp
     quad_art.h
     quad_knife.cpp
@@ -2900,43 +2913,33 @@ if(CLIENT)
     quick_actions.h
     references.cpp
     references.h
-    smooth_value.cpp
-    smooth_value.h
     shot_jpeg.cpp
     shot_jpeg.h
+    smooth_value.cpp
+    smooth_value.h
     sound_convert.cpp
     sound_convert.h
+    texstudio_autorule.cpp
     texstudio_brushes.cpp
     texstudio_clipboard.cpp
+    texstudio_firewall.cpp
+    texstudio_firewall.h
     texstudio_history.cpp
+    texstudio_lang.cpp
+    texstudio_lang.h
+    texstudio_mapmove.cpp
     texstudio_pack.cpp
-    texstudio_terrain.cpp
     texstudio_race.cpp
     texstudio_race_plan.cpp
     texstudio_race_plan.h
     texstudio_speed.cpp
     texstudio_speed_plan.cpp
     texstudio_speed_plan.h
-    texstudio_tools.cpp
-    texstudio_mapmove.cpp
     texstudio_telecp.cpp
-    texstudio_autorule.cpp
+    texstudio_terrain.cpp
+    texstudio_terrain_plan.h
+    texstudio_tools.cpp
     texstudio_update.cpp
-    texstudio_firewall.cpp
-    texstudio_firewall.h
-    texstudio_lang.cpp
-    texstudio_lang.h
-    # editor MCP server from Teero888/ddnet_editor_mcp
-    automation.cpp
-    automation.h
-    mcp.cpp
-    mcp.h
-    mcp_protocol.cpp
-    mcp_protocol.h
-    mcp_server.cpp
-    mcp_server.h
-    mcp_tools.cpp
-    mcp_tools.h
     tile_art.cpp
     # tidy-alphabetical-end
   )
@@ -3210,7 +3213,6 @@ if(SERVER)
     eventhandler.h
     gamecontext.cpp
     gamecontext.h
-    staged_map_server.cpp
     gamecontroller.cpp
     gamecontroller.h
     gamemodes/ddnet.cpp
@@ -3232,6 +3234,7 @@ if(SERVER)
     score.h
     scoreworker.cpp
     scoreworker.h
+    staged_map_server.cpp
     teams.cpp
     teams.h
     teehistorian.cpp
