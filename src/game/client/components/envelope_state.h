@@ -18,6 +18,8 @@ public:
 	void SetMap(IMap *pMap);
 	IMap *Map() const { return m_pMap; }
 	bool OnlineOnly() const { return m_OnlineOnly; }
+	// TexStudio: a staged evaluator already got its interfaces while it was prepared
+	bool HasInterfaces() const { return GameClient() != nullptr; }
 
 	int Sizeof() const override { return sizeof(*this); }
 

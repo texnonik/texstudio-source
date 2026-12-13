@@ -56,7 +56,8 @@ void CMapLayers::AdoptStagedRenderer(CMapRenderer &&Renderer, CEnvelopeState &&E
 	m_pLayers = Layers();
 	m_pImages = &GameClient()->m_MapImages;
 	m_EnvEvaluator = std::move(EnvEvaluator);
-	m_EnvEvaluator.OnInterfacesInit(GameClient());
+	if(!m_EnvEvaluator.HasInterfaces()) // TexStudio: set while the staged map was prepared (a second init asserts)
+		m_EnvEvaluator.OnInterfacesInit(GameClient());
 	m_MapRenderer = std::move(Renderer);
 	m_MapRenderer.SetEnvelopeEval(&m_EnvEvaluator);
 }
