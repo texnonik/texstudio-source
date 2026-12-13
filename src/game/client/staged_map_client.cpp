@@ -806,10 +806,7 @@ void CGameClient::StartStagedMapPreload(const SStagedMapPreload &Preload)
 	if(Map() != nullptr && Map()->IsLoaded())
 		State.m_LiveBaseSha256 = Map()->Sha256();
 	log_info("client/staged", "staged map swap %u: preparing '%s' beside the running map", Preload.m_Id, Preload.m_MapName.c_str());
-	// TexStudio: "Map reloading..." fades in under the broadcast while the
-	// new map is prepared beside the running one (not when just joining).
-	if(Client()->State() == IClient::STATE_ONLINE)
-		m_Broadcast.ShowMapReloadNotification();
+	// TexStudio: not shown any more (user): the staged swap is seamless; only a real reload (loading the whole map) shows it
 	// the new map may already be on disk (the host who just saved it): check in the
 	// background right away; if it is not, the payload assembly takes over when it arrives
 	StartJob(this, State, false);

@@ -14,6 +14,7 @@
 #include <game/client/ui_scrollregion.h>
 
 #include <array>
+#include <deque>
 #include <map>
 #include <memory>
 #include <set>
@@ -105,6 +106,11 @@ public:
 	{
 		std::vector<uint8_t> m_vData;
 		std::vector<uint8_t> m_vExtra;
+		// TexStudio: which layer this is (to find it again after layers moved), its kind and size
+		const void *m_pLayer = nullptr;
+		int m_Type = -1;
+		bool m_Special = false; // game, front, tele, speedup, switch, tune
+		int m_Width = 0, m_Height = 0;
 	};
 
 private:
@@ -568,6 +574,22 @@ private:
 	void RenderAreas();
 	void CancelMapLoad();
 	void RequestResync();
+	// TexStudio: the map in your editor looks emptied (much less than the server sent): nothing is sent, the whole
+	// map comes from the server again. pWhat = what was stopped (for the log / notice)
+	bool MapLooksEmptied(const char *pWhat);
+	// TexStudio: group/layer order + settings, envelopes, new/deleted plain layers sent as OP_STRUCT (others don't reload)
+	uint64_t MediaFingerprint() const;
+	bool SendStructureChanges();
+	void ApplyStructOp(EditorProtocol::CEditorUnpacker &Unpacker);
+	void ShadowInfo(SLayerShadow &Shadow, const CLayer *pLayer) const;
+	std::vector<const void *> m_vShadowGroups;
+	// own structure changes not back from the server yet: changes that come before them are in the old places (old -> new)
+	std::deque<std::map<std::pair<int, int>, std::pair<int, int>>> m_vPendingStruct;
+	bool m_AwaitingMap = false; // the whole map was asked for: changes until it comes are ignored
+	uint64_t m_ShadowMediaFingerprint = 0;
+	void RefetchWholeMap(const char *pWhy);
+	int64_t m_InstalledContent = -1; // blocks + quads of the map as it came from the server
+	int m_InstalledLayers = 0;
 
 	bool InstallMap(const uint8_t *pData, size_t Size);
 	// TexStudio: a snapshot that only changed tile data of the open map is applied to it in place

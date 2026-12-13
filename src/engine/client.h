@@ -42,6 +42,7 @@ typedef bool (*CLIENTFUNC_FILTER)(const void *pData, int DataSize, void *pUser);
 struct CChecksumData;
 
 bool GameWindowRunning(class IStorage *pStorage, int Pid); // TexStudio multiple games (client.cpp)
+void TexStudioExeLog(const char *pFileName, const char *pText); // TexStudio: a log file next to texstudio.exe
 long long GameWindowStamp(class IStorage *pStorage, int Pid, bool *pShown); // TexStudio: last time it wrote its file
 
 class IClient : public IInterface

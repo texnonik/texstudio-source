@@ -2201,6 +2201,14 @@ void CClient::ProcessServerPacket(CNetChunk *pPacket, int Conn, bool Dummy)
 				DisconnectWithReason("map name is not a valid filename");
 				return;
 			}
+			// TexStudio: every map the server sends is noted in games_log.txt (a map loading "for no reason" can be looked up)
+			{
+				char aAddr[NETADDR_MAXSTRSIZE];
+				net_addr_str(&ServerAddress(), aAddr, sizeof(aAddr), true);
+				TexStudioExeLog("games_log.txt", (std::string("server ") + aAddr + " sends map '" + pMap + "' (" + std::to_string(MapSize) +
+					" bytes), playing '" + (GameClient()->Map()->IsLoaded() ? GameClient()->Map()->BaseName() : "-") + "', " +
+					(State() == IClient::STATE_ONLINE ? "was playing" : "was joining")).c_str());
+			}
 
 			// TexStudio: while the editor is shown, the game keeps its map and loads the new one when you go back to the
 			// game (a co-create save reloads the game server's map; loading a big map stopped the editor for seconds)
@@ -5470,20 +5478,14 @@ long long GameWindowStamp(IStorage *pStorage, int Pid, bool *pShown)
 }
 
 // TexStudio multiple games log: games_log.txt next to texstudio.exe (synced, so a stuck switch can be looked at later)
-void GamesLog(const char *pFormat, ...)
+// TexStudio: a small log file next to texstudio.exe (synced, never in releases), started again over 200 KB
+void TexStudioExeLog(const char *pFileName, const char *pText)
 {
-	char aText[512];
-	va_list Args;
-	va_start(Args, pFormat);
-	std::vsnprintf(aText, sizeof(aText), pFormat, Args);
-	va_end(Args);
-	log_info("games", "%s", aText);
 	char aExe[IO_MAX_PATH_LENGTH];
 	if(fs_executable_path(aExe, sizeof(aExe)) != 0 || fs_parent_dir(aExe) != 0)
 		return;
 	char aPath[IO_MAX_PATH_LENGTH];
-	str_format(aPath, sizeof(aPath), "%s/games_log.txt", aExe);
-	// kept small: started again when it gets over 200 KB
+	str_format(aPath, sizeof(aPath), "%s/%s", aExe, pFileName);
 	IOHANDLE File = io_open(aPath, IOFLAG_READ);
 	const bool Big = File && io_length(File) > 200 * 1024;
 	if(File)
@@ -5493,10 +5495,21 @@ void GamesLog(const char *pFormat, ...)
 		return;
 	char aTime[32];
 	str_timestamp(aTime, sizeof(aTime));
-	char aLine[640];
-	str_format(aLine, sizeof(aLine), "%s [%d%s] %s\n", aTime, process_id(), g_Config.m_ClGameChild ? " game" : " main", aText);
+	char aLine[1024];
+	str_format(aLine, sizeof(aLine), "%s [%d%s] %s\n", aTime, process_id(), g_Config.m_ClGameChild ? " game" : " main", pText);
 	io_write(File, aLine, str_length(aLine));
 	io_close(File);
+}
+
+void GamesLog(const char *pFormat, ...)
+{
+	char aText[512];
+	va_list Args;
+	va_start(Args, pFormat);
+	std::vsnprintf(aText, sizeof(aText), pFormat, Args);
+	va_end(Args);
+	log_info("games", "%s", aText);
+	TexStudioExeLog("games_log.txt", aText);
 }
 
 static void WriteGamesFile(IStorage *pStorage, const char *pName, const char *pText)

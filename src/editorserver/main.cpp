@@ -1637,8 +1637,10 @@ class CEditorServer
 			Result = SNAPSHOT_STALE;
 		else if(std::any_of(m_vLog.begin(), m_vLog.end(), [&](const SLogEntry &Entry) { return Entry.m_Seq > BaseSeq && Entry.m_Author != pClient->m_Id; }))
 			Result = SNAPSHOT_RETRY;
-		else if(m_vLog.empty() && RefuseEmptying(pClient, m_vMap, Unpacker.Current(), Unpacker.Remaining(), "The map change"))
-			Result = SNAPSHOT_DENIED; // TexStudio: the editor gets the server's map back
+		else if(RefuseEmptying(pClient, m_vMap, Unpacker.Current(), Unpacker.Remaining(), "The map change") ||
+			RefuseEmptying(pClient, m_vSaved, Unpacker.Current(), Unpacker.Remaining(), "The map change"))
+			Result = SNAPSHOT_DENIED; // TexStudio: the editor gets the server's map back (checked also with waiting edits:
+		// an emptied map was taken then, and everybody who joined got an empty editor)
 
 		if(Result == SNAPSHOT_ACCEPTED)
 		{
@@ -1696,6 +1698,29 @@ class CEditorServer
 			m_vLog.push_back(std::move(Entry));
 			return;
 		}
+		// TexStudio: group/layer order + settings, envelopes (host and admins). It is relative to the structure the sender
+		// had (base seq): when somebody else's structure change came in between, it can't be applied and the sender
+		// gets the map again
+		if(Kind == OP_STRUCT)
+		{
+			const bool Rights = (pClient->m_Flags & (PERM_EDIT_ALL | FLAG_OWNER)) && !AreasOnly(pClient);
+			const uint32_t BaseSeq = OpSize >= 9 ? (uint32_t)pOp[5] | ((uint32_t)pOp[6] << 8) | ((uint32_t)pOp[7] << 16) | ((uint32_t)pOp[8] << 24) : 0;
+			const bool Crossed = std::any_of(m_vLog.begin(), m_vLog.end(), [&](const SLogEntry &Entry) {
+				return Entry.m_Seq > BaseSeq && Entry.m_Author != pClient->m_Id && !Entry.m_vOp.empty() && Entry.m_vOp[0] == OP_STRUCT;
+			});
+			if(!Rights || OpSize < 9 || Crossed)
+			{
+				SendMapState(pClient);
+				return;
+			}
+			SLogEntry Entry;
+			Entry.m_Seq = ++m_Seq;
+			Entry.m_Author = pClient->m_Id;
+			Entry.m_vOp.assign(pOp, pOp + OpSize);
+			Broadcast(MakeOpFrame(Entry));
+			m_vLog.push_back(std::move(Entry));
+			return;
+		}
 		const int Group = pOp[1] | (pOp[2] << 8);
 		const int Layer = pOp[3] | (pOp[4] << 8);
 		// TexStudio: tiles inside your areas (allowed layers) and the areas for everybody (their layers) go through, cell
@@ -1724,7 +1749,7 @@ class CEditorServer
 		Entry.m_vOp.assign(pOp, pOp + OpSize);
 
 		// operations that replace a whole layer make the previous one of the same layer useless
-		if(Kind != OP_TILES && !m_vLog.empty())
+		if(Kind != OP_TILES && !m_vLog.empty() && m_vLog.back().m_vOp[0] != OP_STRUCT)
 		{
 			const std::vector<uint8_t> &vLast = m_vLog.back().m_vOp;
 			if(vLast[0] == Kind && (vLast[1] | (vLast[2] << 8)) == Group && (vLast[3] | (vLast[4] << 8)) == Layer && m_vLog.back().m_Author == pClient->m_Id)
@@ -2361,6 +2386,64 @@ class CEditorServer
 	// TexStudio: every cell of a tile op is inside the client's own areas (when its areas allow this layer) or inside the
 	// Everyone areas (game layers, or every tile layer when that is on)
 	// TexStudio: the quads of the layer now: the last whole-layer quad operation in the log, else the map's
+	// TexStudio: where layer (Group, Layer) after a structure change was before it; false = a new layer (or unreadable)
+	static bool StructOrigin(const std::vector<uint8_t> &vOp, int Group, int Layer, int *pOldGroup, int *pOldLayer)
+	{
+		CEditorUnpacker Unpacker(vOp.data() + 9, vOp.size() - 9);
+		for(int i = 0; i < 4; i++)
+			Unpacker.GetStr();
+		const int NumSettings = Unpacker.GetU16();
+		for(int i = 0; i < NumSettings && !Unpacker.Error(); i++)
+			Unpacker.GetStr();
+		const int NumEnvs = Unpacker.GetU16();
+		for(int i = 0; i < NumEnvs && !Unpacker.Error(); i++)
+		{
+			Unpacker.GetStr();
+			Unpacker.GetU8();
+			Unpacker.GetU8();
+			const size_t Num = Unpacker.GetU32();
+			if(Unpacker.Error() || Num > Unpacker.Remaining() / sizeof(CEnvPoint_runtime))
+				return false;
+			Unpacker.GetRaw(Num * sizeof(CEnvPoint_runtime));
+		}
+		const int NumGroups = Unpacker.GetU16();
+		for(int g = 0; g < NumGroups && !Unpacker.Error(); g++)
+		{
+			Unpacker.GetU16();
+			Unpacker.GetStr();
+			for(int i = 0; i < 9; i++)
+				Unpacker.GetU32();
+			Unpacker.GetU8();
+			const int NumLayers = Unpacker.GetU16();
+			for(int l = 0; l < NumLayers && !Unpacker.Error(); l++)
+			{
+				const int FromG = Unpacker.GetU16(), FromL = Unpacker.GetU16();
+				const int Type = Unpacker.GetU8();
+				Unpacker.GetStr();
+				Unpacker.GetU32();
+				if(Type == LAYERTYPE_TILES)
+				{
+					Unpacker.GetU32();
+					Unpacker.GetU32();
+					Unpacker.GetU32();
+					Unpacker.GetRaw(sizeof(CColor));
+					for(int i = 0; i < 5; i++)
+						Unpacker.GetU32();
+					Unpacker.GetU8();
+				}
+				else
+					Unpacker.GetU32();
+				if(g == Group && l == Layer)
+				{
+					*pOldGroup = FromG;
+					*pOldLayer = FromL;
+					return !Unpacker.Error() && FromG != 0xffff;
+				}
+			}
+		}
+		return false;
+	}
+
 	void CurrentQuads(int Group, int Layer, const uint8_t **ppData, size_t *pNum)
 	{
 		*ppData = nullptr;
@@ -2368,6 +2451,16 @@ class CEditorServer
 		for(auto It = m_vLog.rbegin(); It != m_vLog.rend(); ++It)
 		{
 			const std::vector<uint8_t> &vOp = It->m_vOp;
+			// TexStudio: before a structure change the layer had another place (or didn't exist: no quads)
+			if(vOp.size() >= 9 && vOp[0] == OP_STRUCT)
+			{
+				int OldGroup, OldLayer;
+				if(!StructOrigin(vOp, Group, Layer, &OldGroup, &OldLayer))
+					return;
+				Group = OldGroup;
+				Layer = OldLayer;
+				continue;
+			}
 			if(vOp.size() >= 9 && vOp[0] == OP_QUADS && (vOp[1] | (vOp[2] << 8)) == Group && (vOp[3] | (vOp[4] << 8)) == Layer)
 			{
 				*pNum = (vOp.size() - 9) / sizeof(CQuad);
@@ -2766,6 +2859,57 @@ class CEditorServer
 		HandleSave(pClient, vNew.data(), vNew.size(), Auto);
 	}
 
+	static int CollectBackup(const char *pName, int IsDir, int DirType, void *pUser)
+	{
+		if(!IsDir)
+			static_cast<std::vector<std::string> *>(pUser)->emplace_back(pName);
+		return 0;
+	}
+
+	void KeepBackup(const std::vector<uint8_t> &vOld, const char *pWho)
+	{
+		const std::string &Path = m_Config.m_SavePath;
+		char aDir[IO_MAX_PATH_LENGTH];
+		str_copy(aDir, Path.c_str());
+		if(fs_parent_dir(aDir) != 0)
+			str_copy(aDir, ".");
+		char aBackups[IO_MAX_PATH_LENGTH];
+		str_format(aBackups, sizeof(aBackups), "%s/backups", aDir);
+		if(fs_makedir(aBackups) != 0)
+		{
+			log_warn(LOG_SCOPE, "Could not make the folder '%s'", aBackups);
+			return;
+		}
+		char aName[IO_MAX_PATH_LENGTH];
+		fs_split_file_extension(fs_filename(Path.c_str()), aName, sizeof(aName));
+		char aTime[64];
+		str_timestamp_format(aTime, sizeof(aTime), "%Y-%m-%d_%H-%M-%S");
+		char aFile[IO_MAX_PATH_LENGTH];
+		str_format(aFile, sizeof(aFile), "%s/%s_%s.map", aBackups, aName, aTime);
+		IOHANDLE File = io_open(aFile, IOFLAG_WRITE);
+		if(!File)
+			return;
+		const bool Ok = io_write(File, vOld.data(), vOld.size()) == vOld.size();
+		io_close(File);
+		log_info(LOG_SCOPE, "Big change by %s: the map before it is kept as %s%s", pWho, aFile, Ok ? "" : " (write failed)");
+		// only the newest 30 copies of this map (the names sort by time)
+		std::vector<std::string> vFiles;
+		fs_listdir(aBackups, CollectBackup, 0, &vFiles);
+		const std::string Prefix = std::string(aName) + "_";
+		std::vector<std::string> vOurs;
+		for(const std::string &Name : vFiles)
+			if(str_startswith(Name.c_str(), Prefix.c_str()) && str_endswith(Name.c_str(), ".map"))
+				vOurs.push_back(Name);
+		std::sort(vOurs.begin(), vOurs.end());
+		for(size_t i = 0; i + 30 < vOurs.size(); i++)
+		{
+			char aOld[IO_MAX_PATH_LENGTH];
+			str_format(aOld, sizeof(aOld), "%s/%s", aBackups, vOurs[i].c_str());
+			if(fs_remove(aOld) != 0)
+				log_warn(LOG_SCOPE, "Could not remove the old copy '%s'", aOld);
+		}
+	}
+
 	void HandleSave(SClient *pClient, const uint8_t *pData, size_t Size, bool Auto = false)
 	{
 		if(!(pClient->m_Flags & PERM_SAVE))
@@ -2800,6 +2944,13 @@ class CEditorServer
 				Send(pClient, MakeFrame(S_SAVED, Packer)); // the editor stops waiting (nothing was written)
 				return;
 			}
+			// TexStudio: a save that changes a lot (a quarter more or less in the tile data/quads or the file) keeps a copy
+			// of the map before it in maps/backups/ (the newest 30 of this map stay)
+			const int64_t OldProxy = MapContentProxy(pOld->data(), pOld->size());
+			const int64_t NewProxy = MapContentProxy(pData, Size);
+			const auto &&Big = [](int64_t Old, int64_t New) { return Old > 0 && (New * 4 < Old * 3 || New * 3 > Old * 4); };
+			if(!pOld->empty() && (Big(OldProxy, NewProxy) || Big((int64_t)pOld->size(), (int64_t)Size)))
+				KeepBackup(*pOld, pClient->m_Name.c_str());
 		}
 
 		char aBuf[512];

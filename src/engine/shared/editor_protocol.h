@@ -18,7 +18,7 @@
 // The server does not understand maps. It stores the map bytes and an ordered log of edit operations.
 namespace EditorProtocol
 {
-inline constexpr int VERSION = 13; // TexStudio 4: edit areas, 5: areas only in game layers, 6: auto zones, 7: zone grid + grow by moving, 8: 128 people, free old zones, 9: delete one area, 10: admin password, saves send only changed parts, 11: Everyone area options, 12: tune_zone lines by non-admins, 13: saves/snapshots send changed data blocks only
+inline constexpr int VERSION = 14; // 14: group/layer order + settings, envelopes, new/deleted layers as OP_STRUCT; TexStudio 4: edit areas, 5: areas only in game layers, 6: auto zones, 7: zone grid + grow by moving, 8: 128 people, free old zones, 9: delete one area, 10: admin password, saves send only changed parts, 11: Everyone area options, 12: tune_zone lines by non-admins, 13: saves/snapshots send changed data blocks only
 inline constexpr int DEFAULT_PORT = 8103;
 inline constexpr int DISCOVERY_PORTS = 10;
 inline constexpr int MAX_EDITOR_CLIENTS = 128;
@@ -191,6 +191,8 @@ enum EOperation
 	OP_QUADS, // u16 group, u16 layer, u32 num, CQuad...
 	OP_SOUNDS, // u16 group, u16 layer, u32 num, CSoundSource...
 	OP_SETTINGS, // TexStudio: u16 0, u16 0, u16 num, {str old line ("" = add), str new line ("" = remove)}... (map settings; non-admins: only tune_zone lines)
+	OP_STRUCT, // TexStudio: u16 0, u16 0, map info, settings, envelopes, groups with their layers (each layer: where it was
+	// before, or new) and their settings; no tile data (tiles/quads follow as OP_TILES / OP_QUADS). Host and admins only
 };
 
 class CEditorPacker

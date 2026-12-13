@@ -39,6 +39,46 @@
 
 #include "texstudio_firewall.h"
 
+#include <cstdarg>
+#include <cstdio>
+
+// TexStudio: co-create log, cocreate_log.txt next to texstudio.exe (joins, leaves, maps that came, saves, game server)
+static void CollabLog(const char *pFormat, ...)
+{
+	char aText[768];
+	va_list Args;
+	va_start(Args, pFormat);
+	std::vsnprintf(aText, sizeof(aText), pFormat, Args);
+	va_end(Args);
+	log_info("collab", "%s", aText);
+	TexStudioExeLog("cocreate_log.txt", aText);
+}
+
+// TexStudio: blocks in all tile layers + quads of a map (to see an emptied map)
+static int64_t CountMapContent(const CEditorMap *pMap, int *pNumLayers = nullptr)
+{
+	int64_t Count = 0;
+	int Layers = 0;
+	if(pMap != nullptr)
+		for(const auto &pGroup : pMap->m_vpGroups)
+			for(const auto &pLayer : pGroup->m_vpLayers)
+			{
+				Layers++;
+				if(const CLayerTiles *pTiles = dynamic_cast<const CLayerTiles *>(pLayer.get()))
+				{
+					const int Num = pTiles->m_Width * pTiles->m_Height;
+					for(int i = 0; i < Num; i++)
+						if(pTiles->m_pTiles[i].m_Index != 0)
+							Count++;
+				}
+				else if(const CLayerQuads *pQuads = dynamic_cast<const CLayerQuads *>(pLayer.get()))
+					Count += (int64_t)pQuads->m_vQuads.size();
+			}
+	if(pNumLayers != nullptr)
+		*pNumLayers = Layers;
+	return Count;
+}
+
 using namespace EditorProtocol;
 
 static constexpr const char *const COLLAB_FOLDER = "editor_collab";
@@ -509,6 +549,7 @@ void CEditorCollab::InitInputs()
 void CEditorCollab::StartConnect(const char *pAddress, int Retries, bool ReplaceSelectedMap)
 {
 	Disconnect();
+	CollabLog("[%d] joining %s%s", m_Index, pAddress, ReplaceSelectedMap ? " (into the shown tab)" : "");
 	m_aError[0] = '\0';
 	m_ReplaceSelectedMap = ReplaceSelectedMap;
 	m_State = EState::CONNECTING;
@@ -920,12 +961,16 @@ void CEditorCollab::ReturnToOwnServer(const SOwnServer &Server)
 
 void CEditorCollab::Disconnect(const char *pError)
 {
+	if(m_State != EState::OFFLINE)
+		CollabLog("[%d %s] left%s%s", m_Index, m_aServerName, pError != nullptr && pError[0] != '\0' ? ": " : "", pError != nullptr ? pError : "");
 	if(m_State == EState::ONLINE && Map() == m_pCollabMap)
 		Editor()->SaveMapView(); // TexStudio: your view of this server's map
 	m_aGameServer[0] = '\0';
 	m_aGameRconPassword[0] = '\0';
 	m_GameRconTried = false;
 	m_aLastSaved[0] = '\0';
+	m_vPendingStruct.clear();
+	m_AwaitingMap = false;
 	m_vSaveBase.clear();
 	m_vSnapBase.clear();
 	m_vSaveSent.clear();
@@ -2589,6 +2634,38 @@ void CEditorCollab::SendKick(const SPeer &Peer, bool Ban)
 	QueueFrame(MakeFrame(C_KICK, Packer));
 }
 
+void CEditorCollab::RefetchWholeMap(const char *pWhy)
+{
+	CollabLog("[%d %s] getting the whole map again: %s", m_Index, m_aServerName, pWhy);
+	// without our snapshot hash the server sends the whole map, and it is loaded again (not applied as changed blocks)
+	m_vSnapBase.clear();
+	m_SnapBaseHash = {};
+	m_vSaveBase.clear();
+	m_SaveBaseHash = {};
+	m_InstalledContent = -1;
+	m_AwaitingMap = true;
+	m_vPendingStruct.clear();
+	m_LastResyncTime = Client()->GlobalTime();
+	m_LastResyncSent = m_LastResyncTime;
+	QueueFrame(MakeFrame(C_RESYNC));
+}
+
+bool CEditorCollab::MapLooksEmptied(const char *pWhat)
+{
+	if(m_pCollabMap == nullptr || m_InstalledContent < 50)
+		return false;
+	int Layers = 0;
+	const int64_t Now = CountMapContent(m_pCollabMap, &Layers);
+	if(Now * 10 >= m_InstalledContent && Layers * 2 >= m_InstalledLayers)
+		return false;
+	char aBuf[256];
+	str_format(aBuf, sizeof(aBuf), "%s stopped: the map in your editor has %lld blocks and quads (%d layers), the server sent %lld (%d layers)",
+		pWhat, (long long)Now, Layers, (long long)m_InstalledContent, m_InstalledLayers);
+	RefetchWholeMap(aBuf);
+	SetNotice("Your editor's co-create map looked empty, so it was not sent. Getting the map from the server again.");
+	return true;
+}
+
 void CEditorCollab::RequestResync()
 {
 	// TexStudio: each resync loads the whole map again; when they keep coming (an operation that never fits) the wait
@@ -2665,6 +2742,33 @@ void CEditorCollab::HandleFrame(int Type, const uint8_t *pPayload, size_t Size)
 		str_copy(m_aConnectedAddress, m_aConnectingAddress);
 		m_State = EState::ONLINE;
 		RememberServer(m_aConnectingAddress);
+		CollabLog("[%d %s] joined %s as id %d, map '%s', game server '%s'", m_Index, m_aServerName, m_aConnectingAddress, m_OwnId, m_aServerMapName, m_aGameServer);
+		// TexStudio: the same server joined twice by another address (127.0.0.1 / home / internet): the two connections of
+		// this window replaced each other on the server again and again; the newer one leaves, its tab stays the old one
+		{
+			CEditorCollab *pSame = nullptr;
+			Editor()->ForEachCollab([&](CEditorCollab &Other) {
+				if(&Other != this && Other.m_State == EState::ONLINE && str_comp(Other.m_aServerName, m_aServerName) == 0 &&
+					str_comp(Other.m_aServerMapName, m_aServerMapName) == 0 && str_comp(Other.m_aGameServer, m_aGameServer) == 0)
+					pSame = &Other;
+			});
+			if(pSame != nullptr)
+			{
+				CollabLog("[%d %s] already joined in connection %d (%s): this one leaves", m_Index, m_aServerName, pSame->m_Index, pSame->m_aConnectedAddress);
+				Disconnect();
+				for(size_t i = 0; i < Editor()->m_vpMaps.size(); i++)
+					if(Editor()->m_vpMaps[i].get() == pSame->m_pCollabMap)
+						Editor()->SelectMap(i);
+				return;
+			}
+		}
+		// TexStudio: joining a co-create server connects your game to its game server too (when you aren't in a game);
+		// leaving the game server later still doesn't pull you back
+		if(g_Config.m_EdCocreateAutoconnect && !m_GameAutoConnectAllowed && Client()->State() == IClient::STATE_OFFLINE)
+		{
+			m_GameAutoConnectAllowed = true;
+			m_GameConnectTried = false;
+		}
 		// TexStudio: the correct co-create password is also the game server's password
 		// (not rcon/admin), so connecting to the game server doesn't ask for it again.
 		// g_Config.m_Password is the game password box buffer (not saved to config).
@@ -2804,7 +2908,9 @@ void CEditorCollab::HandleFrame(int Type, const uint8_t *pPayload, size_t Size)
 			SetNotice(pErrorMessage);
 		};
 		Storage()->CreateFolder(COLLAB_FOLDER, IStorage::TYPE_SAVE);
-		if(!m_SavePending && !Editor()->IsSaving(m_aSaveMap) && m_pCollabMap->Save(m_aSaveMap, ErrorHandler))
+		if(MapLooksEmptied("Saving before the map change"))
+			m_aGameMapPending[0] = '\0';
+		else if(!m_SavePending && !Editor()->IsSaving(m_aSaveMap) && m_pCollabMap->Save(m_aSaveMap, ErrorHandler))
 		{
 			m_SavePending = true;
 			m_pCollabMap->m_Modified = false;
@@ -2862,6 +2968,22 @@ void CEditorCollab::HandleFrame(int Type, const uint8_t *pPayload, size_t Size)
 		if(Unpacker.Error() || m_LoadingMap || Epoch != m_Epoch || !IsCollabMapOpen())
 			break;
 		m_Seq = Seq;
+		// TexStudio: structure changes (OP_STRUCT): our own one comes back (already done here); others' changes sent
+		// before it are in the old places; somebody else's structure change in between makes the server refuse ours
+		if(m_AwaitingMap)
+			break;
+		{
+			const int Author = pPayload[8];
+			const int Kind = Size > 9 ? pPayload[9] : -1;
+			if(Kind == OP_STRUCT && !m_vPendingStruct.empty())
+			{
+				if(Author == m_OwnId)
+					m_vPendingStruct.pop_front();
+				else
+					RefetchWholeMap("two structure changes at the same time");
+				break;
+			}
+		}
 		ApplyOperation(Unpacker);
 		break;
 	}
@@ -2960,6 +3082,8 @@ bool CEditorCollab::TryAdoptHostMap(const uint8_t *pData, size_t Size)
 	std::thread([pJob]() { RunShadowJob(pJob); }).detach();
 	SetNotice("Co-create server is online — changes you made while it was creating are being sent.");
 	log_info("collab", "host map adopted in place, shadow building in background (%d snapshot bytes)", (int)Size);
+	m_InstalledContent = CountMapContent(m_pCollabMap, &m_InstalledLayers);
+	CollabLog("[%d %s] your open map became the server's map: %d layers, %lld blocks and quads", m_Index, m_aServerName, m_InstalledLayers, (long long)m_InstalledContent);
 	return true;
 }
 
@@ -2979,6 +3103,8 @@ void CEditorCollab::UpdateShadowJob()
 		// structural changes made while creating differ from this and go as a whole-map upload;
 		// tile edits diff against the shadow above
 		m_ShadowFingerprint = m_HostAdoptFingerprint;
+		m_ShadowMediaFingerprint = 0; // TexStudio: layers not known by pointer here: a structure change uploads the whole map
+		m_vShadowGroups.clear();
 		m_LastDiffModified = -1.0f; // compare right away, even if nothing was marked since
 		log_info("collab", "shadow ready: edits made while creating are sent now");
 	}
@@ -2993,6 +3119,8 @@ void CEditorCollab::UpdateShadowJob()
 
 void CEditorCollab::HandleSnapshotBytes(uint32_t Epoch, uint32_t Seq, const uint8_t *pData, size_t Size)
 {
+	m_vPendingStruct.clear(); // TexStudio: the whole map: nothing of ours is waiting any more
+	m_AwaitingMap = false;
 	if(TryAdoptHostMap(pData, Size))
 	{
 		SetSnapBase(pData, Size);
@@ -3197,6 +3325,8 @@ bool CEditorCollab::TryApplyChangedBlocks(const uint8_t *pData, size_t Size)
 		}
 	}
 	log_info("collab", "snapshot: applied %d changed tile blocks to the open map, no reload", (int)vChanges.size());
+	if(!vChanges.empty())
+		m_InstalledContent = CountMapContent(m_pCollabMap, &m_InstalledLayers);
 	return true;
 }
 
@@ -3335,6 +3465,10 @@ bool CEditorCollab::InstallMap(const uint8_t *pData, size_t Size)
 	m_Upload = EUpload::NONE;
 	BuildShadow();
 	m_ShadowFingerprint = Fingerprint();
+	m_InstalledContent = CountMapContent(m_pCollabMap, &m_InstalledLayers);
+	CollabLog("[%d %s] map loaded: %d bytes, %d layers, %lld blocks and quads, tab %d of %d%s%s, shown tab %d%s", m_Index, m_aServerName, (int)Size,
+		m_InstalledLayers, (long long)m_InstalledContent, (int)Index, (int)vpMaps.size(), NewTab ? " (new tab)" : "", OtherMap ? " (other map)" : "",
+		Editor()->m_SelectedMap, m_Background ? " (in the game)" : "");
 	return true;
 }
 
@@ -3346,13 +3480,17 @@ void CEditorCollab::BuildShadow()
 		m_vShadowSettings.emplace_back(Setting.m_aCommand);
 	m_vvShadow.clear();
 	m_vvShadow.resize(m_pCollabMap->m_vpGroups.size());
+	m_vShadowGroups.clear();
+	m_ShadowMediaFingerprint = MediaFingerprint();
 	for(size_t Group = 0; Group < m_pCollabMap->m_vpGroups.size(); Group++)
 	{
 		const auto &vpLayers = m_pCollabMap->m_vpGroups[Group]->m_vpLayers;
+		m_vShadowGroups.push_back(m_pCollabMap->m_vpGroups[Group].get());
 		m_vvShadow[Group].resize(vpLayers.size());
 		for(size_t Layer = 0; Layer < vpLayers.size(); Layer++)
 		{
 			SLayerShadow &Shadow = m_vvShadow[Group][Layer];
+			ShadowInfo(Shadow, vpLayers[Layer].get());
 			if(CLayerTiles *pTiles = dynamic_cast<CLayerTiles *>(vpLayers[Layer].get()))
 			{
 				const size_t NumCells = (size_t)pTiles->m_Width * pTiles->m_Height;
@@ -3564,6 +3702,10 @@ void CEditorCollab::FlushLocalChanges()
 		// TexStudio: only map settings changed: everybody (also the host and admins) sends just those lines; before, a
 		// full-rights change uploaded the whole map and everybody else had to reload it (a frozen screen on big maps)
 		if(SendSettingsChanges())
+			return;
+		// TexStudio: groups/layers moved, their settings, envelopes, plain layers added/deleted: only that structure goes
+		// (OP_STRUCT); before, the whole map went and everybody else reloaded it
+		if(SendStructureChanges())
 			return;
 		if(!(m_OwnFlags & PERM_EDIT_ALL) || AreasOnly())
 		{
@@ -3965,6 +4107,507 @@ bool CEditorCollab::SendSettingsChanges()
 	return true;
 }
 
+// TexStudio: ---- structure changes (OP_STRUCT) ----
+
+static bool SpecialLayer(const CLayer *pLayer)
+{
+	const CLayerTiles *pTiles = dynamic_cast<const CLayerTiles *>(pLayer);
+	return pTiles != nullptr && (pTiles->m_HasGame || pTiles->m_HasFront || pTiles->m_HasTele || pTiles->m_HasSpeedup || pTiles->m_HasSwitch || pTiles->m_HasTune);
+}
+
+void CEditorCollab::ShadowInfo(SLayerShadow &Shadow, const CLayer *pLayer) const
+{
+	Shadow.m_pLayer = pLayer;
+	Shadow.m_Type = pLayer->m_Type;
+	Shadow.m_Special = SpecialLayer(pLayer);
+	if(const CLayerTiles *pTiles = dynamic_cast<const CLayerTiles *>(pLayer))
+	{
+		Shadow.m_Width = pTiles->m_Width;
+		Shadow.m_Height = pTiles->m_Height;
+	}
+}
+
+// images and sounds: these still go with the whole map (their data is big anyway)
+uint64_t CEditorCollab::MediaFingerprint() const
+{
+	CFingerprint Hash;
+	Hash.AddInt(m_pCollabMap->m_vpImages.size());
+	for(const auto &pImage : m_pCollabMap->m_vpImages)
+	{
+		Hash.AddStr(pImage->m_aName);
+		Hash.AddInt(pImage->m_External);
+		Hash.AddInt(pImage->m_Width);
+		Hash.AddInt(pImage->m_Height);
+	}
+	Hash.AddInt(m_pCollabMap->m_vpSounds.size());
+	for(const auto &pSound : m_pCollabMap->m_vpSounds)
+	{
+		Hash.AddStr(pSound->m_aName);
+		Hash.AddInt(pSound->m_DataSize);
+	}
+	return Hash.m_Hash | 1; // never 0 (0 = not known)
+}
+
+// a layer's tile copy made to fit a new size like CLayerTiles::Resize (top left kept, new cells empty)
+static void ResizeShadowData(std::vector<uint8_t> &vData, int OldW, int OldH, int NewW, int NewH, size_t CellSize)
+{
+	if(vData.size() != (size_t)OldW * OldH * CellSize)
+	{
+		vData.assign((size_t)NewW * NewH * CellSize, 0);
+		return;
+	}
+	std::vector<uint8_t> vNew((size_t)NewW * NewH * CellSize, 0);
+	for(int y = 0; y < std::min(OldH, NewH); y++)
+		mem_copy(vNew.data() + (size_t)y * NewW * CellSize, vData.data() + (size_t)y * OldW * CellSize, (size_t)std::min(OldW, NewW) * CellSize);
+	vData = std::move(vNew);
+}
+
+static constexpr uint16_t STRUCT_NEW = 0xffff;
+
+bool CEditorCollab::SendStructureChanges()
+{
+	if(!(m_OwnFlags & (PERM_EDIT_ALL | FLAG_OWNER)) || AreasOnly() || m_pCollabMap == nullptr)
+		return false;
+	if(m_ShadowMediaFingerprint == 0 || MediaFingerprint() != m_ShadowMediaFingerprint)
+		return false;
+	// where each group / layer was before (by object), new ones are STRUCT_NEW
+	std::map<const void *, int> GroupBefore;
+	std::map<const void *, std::pair<int, int>> LayerBefore;
+	for(size_t g = 0; g < m_vShadowGroups.size(); g++)
+		GroupBefore[m_vShadowGroups[g]] = g;
+	for(size_t g = 0; g < m_vvShadow.size(); g++)
+		for(size_t l = 0; l < m_vvShadow[g].size(); l++)
+			if(m_vvShadow[g][l].m_pLayer != nullptr)
+				LayerBefore[m_vvShadow[g][l].m_pLayer] = {(int)g, (int)l};
+	if(GroupBefore.size() != m_vvShadow.size() || m_vShadowGroups.size() != m_vvShadow.size())
+		return false;
+	const auto &vpGroups = m_pCollabMap->m_vpGroups;
+	std::set<std::pair<int, int>> Kept;
+	std::vector<std::vector<std::pair<int, int>>> vvFrom(vpGroups.size());
+	std::vector<int> vGroupFrom(vpGroups.size(), STRUCT_NEW);
+	for(size_t g = 0; g < vpGroups.size(); g++)
+	{
+		const auto It = GroupBefore.find(vpGroups[g].get());
+		if(It != GroupBefore.end())
+			vGroupFrom[g] = It->second;
+		for(const auto &pLayer : vpGroups[g]->m_vpLayers)
+		{
+			const auto LIt = LayerBefore.find(pLayer.get());
+			const bool Special = SpecialLayer(pLayer.get());
+			if(LIt != LayerBefore.end() && m_vvShadow[LIt->second.first][LIt->second.second].m_Type == pLayer->m_Type &&
+				m_vvShadow[LIt->second.first][LIt->second.second].m_Special == Special && Kept.insert(LIt->second).second)
+				vvFrom[g].push_back(LIt->second);
+			else if(Special || (pLayer->m_Type != LAYERTYPE_TILES && pLayer->m_Type != LAYERTYPE_QUADS && pLayer->m_Type != LAYERTYPE_SOUNDS))
+				return false; // a new game/front/tele/... layer: the whole map
+			else
+				vvFrom[g].emplace_back(STRUCT_NEW, STRUCT_NEW);
+		}
+	}
+	// a deleted game/front/tele/... layer: the whole map
+	for(size_t g = 0; g < m_vvShadow.size(); g++)
+		for(size_t l = 0; l < m_vvShadow[g].size(); l++)
+			if(!Kept.count({(int)g, (int)l}) && m_vvShadow[g][l].m_Special)
+				return false;
+	// wait until the change is finished (a slider being dragged)
+	if(Ui()->ActiveItem() != nullptr || Input()->KeyIsPressed(KEY_MOUSE_1))
+		return true;
+
+	CEditorPacker Packer;
+	Packer.AddU32(m_Epoch);
+	Packer.AddU8(OP_STRUCT);
+	Packer.AddU16(0);
+	Packer.AddU16(0);
+	Packer.AddU32(m_Seq); // the structure this is relative to (the server refuses it when another one came in between)
+	const CEditorMap::CMapInfo &Info = m_pCollabMap->m_MapInfo;
+	Packer.AddStr(Info.m_aAuthor);
+	Packer.AddStr(Info.m_aVersion);
+	Packer.AddStr(Info.m_aCredits);
+	Packer.AddStr(Info.m_aLicense);
+	Packer.AddU16(m_pCollabMap->m_vSettings.size());
+	for(const CEditorMapSetting &Setting : m_pCollabMap->m_vSettings)
+		Packer.AddStr(Setting.m_aCommand);
+	Packer.AddU16(m_pCollabMap->m_vpEnvelopes.size());
+	for(const auto &pEnv : m_pCollabMap->m_vpEnvelopes)
+	{
+		Packer.AddStr(pEnv->m_aName);
+		Packer.AddU8(pEnv->m_Synchronized ? 1 : 0);
+		Packer.AddU8(pEnv->GetChannels());
+		Packer.AddU32(pEnv->m_vPoints.size());
+		Packer.AddRaw(pEnv->m_vPoints.data(), pEnv->m_vPoints.size() * sizeof(CEnvPoint_runtime));
+	}
+	Packer.AddU16(vpGroups.size());
+	for(size_t g = 0; g < vpGroups.size(); g++)
+	{
+		const CLayerGroup &Group = *vpGroups[g];
+		Packer.AddU16(vGroupFrom[g]);
+		Packer.AddStr(Group.m_aName);
+		Packer.AddU32(Group.m_OffsetX);
+		Packer.AddU32(Group.m_OffsetY);
+		Packer.AddU32(Group.m_ParallaxX);
+		Packer.AddU32(Group.m_ParallaxY);
+		Packer.AddU32(Group.m_UseClipping);
+		Packer.AddU32(Group.m_ClipX);
+		Packer.AddU32(Group.m_ClipY);
+		Packer.AddU32(Group.m_ClipW);
+		Packer.AddU32(Group.m_ClipH);
+		Packer.AddU8(Group.m_GameGroup ? 1 : 0);
+		Packer.AddU16(Group.m_vpLayers.size());
+		for(size_t l = 0; l < Group.m_vpLayers.size(); l++)
+		{
+			const CLayer *pLayer = Group.m_vpLayers[l].get();
+			Packer.AddU16(vvFrom[g][l].first);
+			Packer.AddU16(vvFrom[g][l].second);
+			Packer.AddU8(pLayer->m_Type);
+			Packer.AddStr(pLayer->m_aName);
+			Packer.AddU32(pLayer->m_Flags);
+			if(const CLayerTiles *pTiles = dynamic_cast<const CLayerTiles *>(pLayer))
+			{
+				Packer.AddU32(pTiles->m_Width);
+				Packer.AddU32(pTiles->m_Height);
+				Packer.AddU32(pTiles->m_Image);
+				Packer.AddRaw(&pTiles->m_Color, sizeof(pTiles->m_Color));
+				Packer.AddU32(pTiles->m_ColorEnv);
+				Packer.AddU32(pTiles->m_ColorEnvOffset);
+				Packer.AddU32(pTiles->m_AutomapperConfig);
+				Packer.AddU32(pTiles->m_AutomapperReference);
+				Packer.AddU32(pTiles->m_Seed);
+				Packer.AddU8(pTiles->m_AutoAutomapper ? 1 : 0);
+			}
+			else if(const CLayerQuads *pQuads = dynamic_cast<const CLayerQuads *>(pLayer))
+				Packer.AddU32(pQuads->m_Image);
+			else if(const CLayerSounds *pSounds = dynamic_cast<const CLayerSounds *>(pLayer))
+				Packer.AddU32(pSounds->m_Sound);
+		}
+	}
+	QueueFrame(MakeFrame(C_OP, Packer));
+	{
+		std::map<std::pair<int, int>, std::pair<int, int>> Moves;
+		for(size_t g = 0; g < vvFrom.size(); g++)
+			for(size_t l = 0; l < vvFrom[g].size(); l++)
+				if(vvFrom[g][l].first != STRUCT_NEW)
+					Moves[vvFrom[g][l]] = {(int)g, (int)l};
+		m_vPendingStruct.push_back(std::move(Moves));
+	}
+
+	// our copy follows the same way; new layers start empty (their tiles / quads go as the usual changes right after)
+	std::vector<std::vector<SLayerShadow>> vvNew(vpGroups.size());
+	for(size_t g = 0; g < vpGroups.size(); g++)
+		for(size_t l = 0; l < vpGroups[g]->m_vpLayers.size(); l++)
+		{
+			const CLayer *pLayer = vpGroups[g]->m_vpLayers[l].get();
+			SLayerShadow Shadow;
+			if(vvFrom[g][l].first != STRUCT_NEW)
+				Shadow = std::move(m_vvShadow[vvFrom[g][l].first][vvFrom[g][l].second]);
+			if(const CLayerTiles *pTiles = dynamic_cast<const CLayerTiles *>(pLayer))
+			{
+				size_t ExtraSize = 0;
+				LayerExtraData(const_cast<CLayerTiles *>(pTiles), &ExtraSize);
+				if(vvFrom[g][l].first == STRUCT_NEW)
+					Shadow.m_vData.assign((size_t)pTiles->m_Width * pTiles->m_Height * sizeof(CTile), 0);
+				else if(Shadow.m_Width != pTiles->m_Width || Shadow.m_Height != pTiles->m_Height)
+				{
+					ResizeShadowData(Shadow.m_vData, Shadow.m_Width, Shadow.m_Height, pTiles->m_Width, pTiles->m_Height, sizeof(CTile));
+					if(ExtraSize > 0)
+						ResizeShadowData(Shadow.m_vExtra, Shadow.m_Width, Shadow.m_Height, pTiles->m_Width, pTiles->m_Height, ExtraSize);
+				}
+			}
+			ShadowInfo(Shadow, pLayer);
+			vvNew[g].push_back(std::move(Shadow));
+		}
+	m_vvShadow = std::move(vvNew);
+	m_vShadowGroups.clear();
+	for(const auto &pGroup : vpGroups)
+		m_vShadowGroups.push_back(pGroup.get());
+	m_vShadowSettings.clear();
+	for(const CEditorMapSetting &Setting : m_pCollabMap->m_vSettings)
+		m_vShadowSettings.emplace_back(Setting.m_aCommand);
+	m_ShadowFingerprint = Fingerprint();
+	log_info("collab", "structure change sent (%d bytes, no whole map)", (int)Packer.m_vData.size());
+	// tiles / quads of new or changed layers, and the server's group list
+	DiffLayers(false);
+	SendGroupsIfNeeded();
+	return true;
+}
+
+void CEditorCollab::ApplyStructOp(CEditorUnpacker &Unpacker)
+{
+	CEditorMap *pMap = m_pCollabMap;
+	const auto &&Invalid = [&](const char *pWhy) {
+		log_warn("collab", "structure change doesn't fit the map (%s): getting the map again", pWhy);
+		RefetchWholeMap(pWhy);
+	};
+	const bool Synced = Fingerprint() == m_ShadowFingerprint;
+	Unpacker.GetU32(); // base seq (for the server)
+
+	// 1) read everything; nothing changes before the whole frame was read and checked
+	CEditorMap::CMapInfo Info;
+	str_copy(Info.m_aAuthor, Unpacker.GetStr(sizeof(Info.m_aAuthor)).c_str());
+	str_copy(Info.m_aVersion, Unpacker.GetStr(sizeof(Info.m_aVersion)).c_str());
+	str_copy(Info.m_aCredits, Unpacker.GetStr(sizeof(Info.m_aCredits)).c_str());
+	str_copy(Info.m_aLicense, Unpacker.GetStr(sizeof(Info.m_aLicense)).c_str());
+	std::vector<std::string> vSettings(Unpacker.GetU16());
+	for(std::string &Line : vSettings)
+		Line = Unpacker.GetStr(256);
+	struct SEnv
+	{
+		std::string m_Name;
+		bool m_Sync = true;
+		int m_Channels = 0;
+		std::vector<CEnvPoint_runtime> m_vPoints;
+	};
+	std::vector<SEnv> vEnvs(Unpacker.GetU16());
+	for(SEnv &Env : vEnvs)
+	{
+		Env.m_Name = Unpacker.GetStr(32);
+		Env.m_Sync = Unpacker.GetU8() != 0;
+		Env.m_Channels = Unpacker.GetU8();
+		const size_t Num = Unpacker.GetU32();
+		if(Unpacker.Error() || Num > Unpacker.Remaining() / sizeof(CEnvPoint_runtime) || (Env.m_Channels != 1 && Env.m_Channels != 3 && Env.m_Channels != 4))
+			return Invalid("envelopes");
+		Env.m_vPoints.resize(Num);
+		if(Num > 0)
+			mem_copy(Env.m_vPoints.data(), Unpacker.GetRaw(Num * sizeof(CEnvPoint_runtime)), Num * sizeof(CEnvPoint_runtime));
+	}
+	struct SLayerIn
+	{
+		int m_FromG, m_FromL, m_Type, m_Flags;
+		std::string m_Name;
+		int m_W = 0, m_H = 0, m_Image = -1, m_ColorEnv = -1, m_ColorEnvOffset = 0, m_Config = -1, m_Reference = 0, m_Seed = 0;
+		bool m_Auto = false;
+		CColor m_Color{};
+	};
+	struct SGroupIn
+	{
+		int m_From;
+		std::string m_Name;
+		int m_OffsetX, m_OffsetY, m_ParallaxX, m_ParallaxY, m_UseClipping, m_ClipX, m_ClipY, m_ClipW, m_ClipH;
+		bool m_Game;
+		std::vector<SLayerIn> m_vLayers;
+	};
+	const int NumGroups = Unpacker.GetU16();
+	if(Unpacker.Error() || NumGroups > 4096)
+		return Invalid("groups");
+	std::vector<SGroupIn> vGroups(NumGroups);
+	for(SGroupIn &G : vGroups)
+	{
+		G.m_From = Unpacker.GetU16();
+		G.m_Name = Unpacker.GetStr(12);
+		G.m_OffsetX = (int)Unpacker.GetU32();
+		G.m_OffsetY = (int)Unpacker.GetU32();
+		G.m_ParallaxX = (int)Unpacker.GetU32();
+		G.m_ParallaxY = (int)Unpacker.GetU32();
+		G.m_UseClipping = (int)Unpacker.GetU32();
+		G.m_ClipX = (int)Unpacker.GetU32();
+		G.m_ClipY = (int)Unpacker.GetU32();
+		G.m_ClipW = (int)Unpacker.GetU32();
+		G.m_ClipH = (int)Unpacker.GetU32();
+		G.m_Game = Unpacker.GetU8() != 0;
+		const int NumLayers = Unpacker.GetU16();
+		if(Unpacker.Error() || NumLayers > 4096)
+			return Invalid("group");
+		G.m_vLayers.resize(NumLayers);
+		for(SLayerIn &L : G.m_vLayers)
+		{
+			L.m_FromG = Unpacker.GetU16();
+			L.m_FromL = Unpacker.GetU16();
+			L.m_Type = Unpacker.GetU8();
+			L.m_Name = Unpacker.GetStr(12);
+			L.m_Flags = (int)Unpacker.GetU32();
+			if(L.m_Type == LAYERTYPE_TILES)
+			{
+				L.m_W = (int)Unpacker.GetU32();
+				L.m_H = (int)Unpacker.GetU32();
+				L.m_Image = (int)Unpacker.GetU32();
+				const uint8_t *pColor = Unpacker.GetRaw(sizeof(CColor));
+				if(pColor != nullptr)
+					mem_copy(&L.m_Color, pColor, sizeof(CColor));
+				L.m_ColorEnv = (int)Unpacker.GetU32();
+				L.m_ColorEnvOffset = (int)Unpacker.GetU32();
+				L.m_Config = (int)Unpacker.GetU32();
+				L.m_Reference = (int)Unpacker.GetU32();
+				L.m_Seed = (int)Unpacker.GetU32();
+				L.m_Auto = Unpacker.GetU8() != 0;
+				if(L.m_W < 1 || L.m_H < 1 || (int64_t)L.m_W * L.m_H > 200000000)
+					return Invalid("layer size");
+			}
+			else
+				L.m_Image = (int)Unpacker.GetU32();
+			if(Unpacker.Error())
+				return Invalid("layer");
+		}
+	}
+
+	// 2) check the places it refers to: every old layer used once, same type; game/front/tele/... layers never new
+	// and never gone (those changes come as the whole map)
+	std::set<int> UsedGroups;
+	std::set<std::pair<int, int>> UsedLayers;
+	for(const SGroupIn &G : vGroups)
+	{
+		if(G.m_From != STRUCT_NEW && (G.m_From >= (int)pMap->m_vpGroups.size() || !UsedGroups.insert(G.m_From).second))
+			return Invalid("group index");
+		if(G.m_Game != (G.m_From != STRUCT_NEW && pMap->m_vpGroups[G.m_From] == pMap->m_pGameGroup))
+			return Invalid("game group");
+		for(const SLayerIn &L : G.m_vLayers)
+		{
+			if(L.m_FromG == STRUCT_NEW)
+			{
+				if(L.m_Type != LAYERTYPE_TILES && L.m_Type != LAYERTYPE_QUADS && L.m_Type != LAYERTYPE_SOUNDS)
+					return Invalid("new layer type");
+				continue;
+			}
+			if(L.m_FromG >= (int)pMap->m_vpGroups.size() || L.m_FromG >= (int)m_vvShadow.size() ||
+				L.m_FromL >= (int)pMap->m_vpGroups[L.m_FromG]->m_vpLayers.size() || L.m_FromL >= (int)m_vvShadow[L.m_FromG].size() ||
+				!UsedLayers.insert({L.m_FromG, L.m_FromL}).second || pMap->m_vpGroups[L.m_FromG]->m_vpLayers[L.m_FromL]->m_Type != L.m_Type)
+				return Invalid("layer index");
+		}
+	}
+	for(size_t g = 0; g < pMap->m_vpGroups.size(); g++)
+		for(size_t l = 0; l < pMap->m_vpGroups[g]->m_vpLayers.size(); l++)
+			if(!UsedLayers.count({(int)g, (int)l}) && SpecialLayer(pMap->m_vpGroups[g]->m_vpLayers[l].get()))
+				return Invalid("game layer gone");
+	if(!pMap->m_pGameGroup || std::none_of(vGroups.begin(), vGroups.end(), [](const SGroupIn &G) { return G.m_Game; }))
+		return Invalid("no game group");
+
+	// 3) change the map: the same layer objects (their tiles stay) in the new order with the new settings
+	const std::shared_ptr<CLayerGroup> pSelGroup = pMap->m_SelectedGroup >= 0 && pMap->m_SelectedGroup < (int)pMap->m_vpGroups.size() ? pMap->m_vpGroups[pMap->m_SelectedGroup] : nullptr;
+	std::vector<const CLayer *> vpSelLayers;
+	if(pSelGroup)
+		for(int Layer : pMap->m_vSelectedLayers)
+			if(Layer >= 0 && Layer < (int)pSelGroup->m_vpLayers.size())
+				vpSelLayers.push_back(pSelGroup->m_vpLayers[Layer].get());
+
+	std::vector<std::shared_ptr<CLayerGroup>> vpNewGroups;
+	std::vector<std::vector<SLayerShadow>> vvNew;
+	std::vector<std::vector<std::shared_ptr<CLayer>>> vvpLayers;
+	for(const SGroupIn &G : vGroups)
+	{
+		std::vector<std::shared_ptr<CLayer>> vpLayers;
+		std::vector<SLayerShadow> vShadow;
+		for(const SLayerIn &L : G.m_vLayers)
+		{
+			std::shared_ptr<CLayer> pLayer;
+			SLayerShadow Shadow;
+			if(L.m_FromG != STRUCT_NEW)
+			{
+				pLayer = pMap->m_vpGroups[L.m_FromG]->m_vpLayers[L.m_FromL];
+				Shadow = std::move(m_vvShadow[L.m_FromG][L.m_FromL]);
+			}
+			else if(L.m_Type == LAYERTYPE_TILES)
+			{
+				pLayer = std::make_shared<CLayerTiles>(pMap, L.m_W, L.m_H);
+				Shadow.m_vData.assign((size_t)L.m_W * L.m_H * sizeof(CTile), 0);
+				Shadow.m_Width = L.m_W;
+				Shadow.m_Height = L.m_H;
+			}
+			else if(L.m_Type == LAYERTYPE_QUADS)
+				pLayer = std::make_shared<CLayerQuads>(pMap);
+			else
+				pLayer = std::make_shared<CLayerSounds>(pMap);
+			str_copy(pLayer->m_aName, L.m_Name.c_str());
+			pLayer->m_Flags = L.m_Flags;
+			if(CLayerTiles *pTiles = dynamic_cast<CLayerTiles *>(pLayer.get()))
+			{
+				size_t ExtraSize = 0;
+				LayerExtraData(pTiles, &ExtraSize);
+				if(pTiles->m_Width != L.m_W || pTiles->m_Height != L.m_H)
+					pTiles->Resize(L.m_W, L.m_H); // (the game layer resizes front/tele/... too; they then already fit)
+				if(Shadow.m_Width != L.m_W || Shadow.m_Height != L.m_H)
+				{
+					ResizeShadowData(Shadow.m_vData, Shadow.m_Width, Shadow.m_Height, L.m_W, L.m_H, sizeof(CTile));
+					if(ExtraSize > 0)
+						ResizeShadowData(Shadow.m_vExtra, Shadow.m_Width, Shadow.m_Height, L.m_W, L.m_H, ExtraSize);
+				}
+				pTiles->m_Image = L.m_Image;
+				pTiles->m_Color = L.m_Color;
+				pTiles->m_ColorEnv = L.m_ColorEnv;
+				pTiles->m_ColorEnvOffset = L.m_ColorEnvOffset;
+				pTiles->m_AutomapperConfig = L.m_Config;
+				pTiles->m_AutomapperReference = L.m_Reference;
+				pTiles->m_Seed = L.m_Seed;
+				pTiles->m_AutoAutomapper = L.m_Auto;
+				pTiles->m_FarDirty = true;
+			}
+			else if(CLayerQuads *pQuads = dynamic_cast<CLayerQuads *>(pLayer.get()))
+				pQuads->m_Image = L.m_Image;
+			else if(CLayerSounds *pSounds = dynamic_cast<CLayerSounds *>(pLayer.get()))
+				pSounds->m_Sound = L.m_Image;
+			ShadowInfo(Shadow, pLayer.get());
+			vpLayers.push_back(pLayer);
+			vShadow.push_back(std::move(Shadow));
+		}
+		std::shared_ptr<CLayerGroup> pGroup = G.m_From != STRUCT_NEW ? pMap->m_vpGroups[G.m_From] : std::make_shared<CLayerGroup>(pMap);
+		str_copy(pGroup->m_aName, G.m_Name.c_str());
+		pGroup->m_OffsetX = G.m_OffsetX;
+		pGroup->m_OffsetY = G.m_OffsetY;
+		pGroup->m_ParallaxX = G.m_ParallaxX;
+		pGroup->m_ParallaxY = G.m_ParallaxY;
+		pGroup->m_UseClipping = G.m_UseClipping;
+		pGroup->m_ClipX = G.m_ClipX;
+		pGroup->m_ClipY = G.m_ClipY;
+		pGroup->m_ClipW = G.m_ClipW;
+		pGroup->m_ClipH = G.m_ClipH;
+		vpNewGroups.push_back(pGroup);
+		vvpLayers.push_back(std::move(vpLayers));
+		vvNew.push_back(std::move(vShadow));
+	}
+	for(size_t g = 0; g < vpNewGroups.size(); g++)
+		vpNewGroups[g]->m_vpLayers = std::move(vvpLayers[g]);
+	pMap->m_vpGroups = std::move(vpNewGroups);
+	m_vvShadow = std::move(vvNew);
+	m_vShadowGroups.clear();
+	for(const auto &pGroup : pMap->m_vpGroups)
+		m_vShadowGroups.push_back(pGroup.get());
+
+	// envelopes: the same objects stay where the kind is the same (the editor keeps pointers to the selected one)
+	pMap->m_vpEnvelopes.resize(std::min(pMap->m_vpEnvelopes.size(), vEnvs.size()));
+	for(size_t i = 0; i < vEnvs.size(); i++)
+	{
+		if(i >= pMap->m_vpEnvelopes.size())
+			pMap->m_vpEnvelopes.push_back(std::make_shared<CEnvelope>(vEnvs[i].m_Channels));
+		else if(pMap->m_vpEnvelopes[i]->GetChannels() != vEnvs[i].m_Channels)
+			pMap->m_vpEnvelopes[i] = std::make_shared<CEnvelope>(vEnvs[i].m_Channels);
+		CEnvelope &Env = *pMap->m_vpEnvelopes[i];
+		str_copy(Env.m_aName, vEnvs[i].m_Name.c_str());
+		Env.m_Synchronized = vEnvs[i].m_Sync;
+		Env.m_vPoints = std::move(vEnvs[i].m_vPoints);
+	}
+	if(pMap->m_SelectedEnvelope >= (int)pMap->m_vpEnvelopes.size())
+		pMap->m_SelectedEnvelope = pMap->m_vpEnvelopes.empty() ? 0 : (int)pMap->m_vpEnvelopes.size() - 1;
+
+	// undo steps point at group/layer places that moved (a whole map from the server cleared them as well)
+	pMap->m_EditorHistory.Clear();
+	pMap->m_ServerSettingsHistory.Clear();
+	pMap->m_EnvelopeEditorHistory.Clear();
+	pMap->m_MapInfo = Info;
+	pMap->m_vSettings.clear();
+	for(const std::string &Line : vSettings)
+		pMap->m_vSettings.emplace_back(Line.c_str());
+	m_vShadowSettings = vSettings;
+
+	// your selection stays on the same group / layers where they still are
+	pMap->m_SelectedGroup = 0;
+	pMap->m_vSelectedLayers.clear();
+	pMap->m_vpExtraSelectedLayers.clear();
+	for(size_t g = 0; g < pMap->m_vpGroups.size(); g++)
+		if(pMap->m_vpGroups[g] == pSelGroup)
+		{
+			pMap->m_SelectedGroup = g;
+			for(size_t l = 0; l < pSelGroup->m_vpLayers.size(); l++)
+				if(std::find(vpSelLayers.begin(), vpSelLayers.end(), pSelGroup->m_vpLayers[l].get()) != vpSelLayers.end())
+					pMap->m_vSelectedLayers.push_back(l);
+		}
+	if(pMap->m_vSelectedLayers.empty() && !pMap->m_vpGroups.empty() && !pMap->m_vpGroups[pMap->m_SelectedGroup]->m_vpLayers.empty())
+		pMap->m_vSelectedLayers.push_back(0);
+
+	const bool WasCompared = pMap->m_LastModifiedTime == m_LastDiffModified;
+	pMap->OnModify();
+	if(WasCompared)
+		m_LastDiffModified = pMap->m_LastModifiedTime;
+	if(Synced)
+		m_ShadowFingerprint = Fingerprint();
+	log_info("collab", "structure change applied: %d groups, %d envelopes", (int)pMap->m_vpGroups.size(), (int)pMap->m_vpEnvelopes.size());
+}
+
 // TexStudio: map settings lines from the server: each old line is replaced by its new one (or removed), new lines are
 // added when not there yet (so applying our own change again changes nothing)
 void CEditorCollab::ApplySettingsOp(CEditorUnpacker &Unpacker)
@@ -4007,17 +4650,31 @@ void CEditorCollab::ApplySettingsOp(CEditorUnpacker &Unpacker)
 void CEditorCollab::ApplyOperation(CEditorUnpacker &Unpacker)
 {
 	const int Kind = Unpacker.GetU8();
-	const size_t Group = Unpacker.GetU16();
-	const size_t Layer = Unpacker.GetU16();
+	size_t Group = Unpacker.GetU16();
+	size_t Layer = Unpacker.GetU16();
 	if(Kind == OP_SETTINGS)
 	{
 		ApplySettingsOp(Unpacker);
+		return;
+	}
+	if(Kind == OP_STRUCT)
+	{
+		ApplyStructOp(Unpacker);
 		return;
 	}
 	const auto &&Invalid = [&]() {
 		// the operation doesn't fit our map, so one of the maps is not what it should be
 		RequestResync();
 	};
+	// TexStudio: sent before our own structure change that the server hasn't sent back yet: in the old places
+	for(const auto &Moves : m_vPendingStruct)
+	{
+		const auto It = Moves.find({(int)Group, (int)Layer});
+		if(It == Moves.end())
+			return; // that layer is gone here
+		Group = It->second.first;
+		Layer = It->second.second;
+	}
 	if(Unpacker.Error() || Group >= m_pCollabMap->m_vpGroups.size() || Group >= m_vvShadow.size() ||
 		Layer >= m_pCollabMap->m_vpGroups[Group]->m_vpLayers.size() || Layer >= m_vvShadow[Group].size())
 	{
@@ -4122,6 +4779,8 @@ void CEditorCollab::BeginUpload()
 	};
 	Storage()->CreateFolder(COLLAB_FOLDER, IStorage::TYPE_SAVE);
 	if(Editor()->IsSaving(m_aUploadMap))
+		return;
+	if(!m_LoadingMap && MapLooksEmptied("Sending the whole map"))
 		return;
 	BuildShadow();
 	m_ShadowFingerprint = Fingerprint();
@@ -4462,6 +5121,8 @@ void CEditorCollab::UpdateAutosave()
 	m_LastAutosave = Time;
 	if(!m_pCollabMap->m_Modified)
 		return;
+	if(MapLooksEmptied("Autosave"))
+		return;
 	const auto &&ErrorHandler = [this](const char *pErrorMessage) {
 		SetNotice(pErrorMessage);
 	};
@@ -4492,6 +5153,8 @@ bool CEditorCollab::OnSaveRequest()
 			m_pSavePackJob ? 1 : 0, Editor()->IsSaving(m_aSaveMap) ? 1 : 0);
 		return true;
 	}
+	if(MapLooksEmptied("Saving"))
+		return true;
 	const auto &&ErrorHandler = [this](const char *pErrorMessage) {
 		SetNotice(pErrorMessage);
 	};
@@ -4586,6 +5249,7 @@ void CEditorCollab::ConnectGameServer(const char *pPassword)
 	char aAddress[256];
 	GameServerAddress(aAddress, sizeof(aAddress));
 	m_GameConnecting = true;
+	CollabLog("[%d %s] game server: connecting to %s", m_Index, m_aServerName, aAddress);
 	Client()->Connect(aAddress, pPassword);
 }
 
@@ -4639,10 +5303,12 @@ void CEditorCollab::UpdateGameServer()
 			m_GameConnecting = false;
 			m_GameConnectDeadline = 0.0f;
 			m_GameConnectTries = 0;
+			CollabLog("[%d %s] game server: connected", m_Index, m_aServerName);
 		}
 		else if(GameState == IClient::STATE_OFFLINE)
 		{
 			m_GameConnecting = false;
+			CollabLog("[%d %s] game server: not connected: %s", m_Index, m_aServerName, Client()->ErrorString());
 			// TexStudio: the game server may not be open yet (it starts after the co-create server):
 			// keep connecting by itself until it answers, no Esc / manual retry needed
 			if(str_find_nocase(Client()->ErrorString(), "password"))
