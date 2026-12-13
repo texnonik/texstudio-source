@@ -570,6 +570,8 @@ public:
 	void StartGameWindow(const char *pAddress, const char *pPassword, bool Show);
 	int64_t m_NextGamesUpdate = 0;
 	int64_t m_NextGamesInfo = 0;
+	bool m_MultipleGamesWasOn = true;
+	int64_t m_GamesShownMissingSince = 0; // TexStudio: when the shown game window was first seen missing
 	bool m_GameWindowShown = true;
 	static void Con_GameNew(IConsole::IResult *pResult, void *pUserData);
 	static void Con_GameShow(IConsole::IResult *pResult, void *pUserData);

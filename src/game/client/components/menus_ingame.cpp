@@ -96,7 +96,7 @@ void CMenus::RenderGamesBar(CUIRect Bar)
 	Bar.Margin(5.0f, &Bar);
 	CUIRect Label, Button;
 	Bar.VSplitLeft(60.0f, &Label, &Bar);
-	Ui()->DoLabel(&Label, "Games:", 14.0f, TEXTALIGN_ML);
+	Ui()->DoLabel(&Label, Localize("Games:"), 14.0f, TEXTALIGN_ML);
 	// TexStudio: no "+ New game" button; connecting to another server asks
 	// new session or leave current (cl_connect_session_mode)
 	static CButtonContainer s_aGameButtons[16], s_aCloseButtons[16];
@@ -109,22 +109,25 @@ void CMenus::RenderGamesBar(CUIRect Bar)
 		Bar.VSplitLeft(190.0f, &Button, &Bar);
 		Button.VSplitRight(22.0f, &Button, &Close);
 		char aText[128];
-		const char *pWhat = Game.m_Address == "-" ? "not in a game" : (Game.m_Name.empty() ? Game.m_Address.c_str() : Game.m_Name.c_str());
-		str_format(aText, sizeof(aText), "%s%s", Game.m_Child ? "" : "Main: ", pWhat);
+		const char *pWhat = Game.m_Address == "-" ? Localize("not in a game") : (Game.m_Name.empty() ? Game.m_Address.c_str() : Game.m_Name.c_str());
+		if(Game.m_Child)
+			str_copy(aText, pWhat);
+		else
+			str_format(aText, sizeof(aText), "%s: %s", Localize("Main"), pWhat);
 		if(DoButton_Menu(&s_aGameButtons[i], aText, Game.m_Pid == Me, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_L) && Game.m_Pid != Me)
 		{
 			char aCmd[64];
 			str_format(aCmd, sizeof(aCmd), "game_show %d", Game.m_Pid);
 			Console()->ExecuteLine(aCmd, IConsole::CLIENT_ID_UNSPECIFIED);
 		}
-		Ui()->DoToolTip(&s_aGameButtons[i], &Button, Game.m_Address == "-" ? "The main window (the editor); it isn't in a game." : Game.m_Address.c_str());
+		Ui()->DoToolTip(&s_aGameButtons[i], &Button, Game.m_Address == "-" ? Localize("The main window (the editor); it isn't in a game.") : Game.m_Address.c_str());
 		if(DoButton_Menu(&s_aCloseButtons[i], "x", 0, &Close, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_R))
 		{
 			char aCmd[64];
 			str_format(aCmd, sizeof(aCmd), "game_close %d", Game.m_Pid);
 			Console()->ExecuteLine(aCmd, IConsole::CLIENT_ID_UNSPECIFIED);
 		}
-		Ui()->DoToolTip(&s_aCloseButtons[i], &Close, Game.m_Child ? "Close this game (it leaves its server)." : "Leave the main window's server (the window stays).");
+		Ui()->DoToolTip(&s_aCloseButtons[i], &Close, Game.m_Child ? Localize("Close this game (it leaves its server).") : Localize("Leave the main window's server (the window stays)."));
 	}
 }
 
@@ -132,8 +135,11 @@ void CMenus::RenderGame(CUIRect MainView)
 {
 	{
 		CUIRect GamesBar;
-		MainView.HSplitBottom(40.0f, &MainView, &GamesBar);
-		RenderGamesBar(GamesBar);
+		if(g_Config.m_ClMultipleGames)
+		{
+			MainView.HSplitBottom(40.0f, &MainView, &GamesBar);
+			RenderGamesBar(GamesBar);
+		}
 	}
 	CUIRect Button, ButtonBars, ButtonBar, ButtonBar2;
 	bool ShowDDRaceButtons = MainView.w > 855.0f;

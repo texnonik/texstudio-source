@@ -26,9 +26,12 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	{
 		// TexStudio multiple games: the games you are in (switch to one, close one)
 		CUIRect GamesBar;
-		MainView.HSplitBottom(40.0f, &MainView, &GamesBar);
-		GamesBar.VMargin(10.0f, &GamesBar);
-		GameClient()->m_Menus.RenderGamesBar(GamesBar);
+		if(g_Config.m_ClMultipleGames)
+		{
+			MainView.HSplitBottom(40.0f, &MainView, &GamesBar);
+			GamesBar.VMargin(10.0f, &GamesBar);
+			GameClient()->m_Menus.RenderGamesBar(GamesBar);
+		}
 	}
 	GameClient()->m_MenuBackground.ChangePosition(CMenuBackground::POS_START);
 

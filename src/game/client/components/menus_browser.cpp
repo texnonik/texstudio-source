@@ -700,7 +700,7 @@ void CMenus::Connect(const char *pAddress)
 	const char *pPassword = m_NextServerHasPassword ? m_aNextServerPassword : nullptr;
 	const bool InGame = Client()->State() != IClient::STATE_OFFLINE;
 	const bool SameServer = InGame && str_comp(Client()->ConnectAddressString(), pAddress) == 0;
-	if(InGame && !SameServer && !g_Config.m_ClWatchChild)
+	if(InGame && !SameServer && !g_Config.m_ClWatchChild && g_Config.m_ClMultipleGames)
 	{
 		str_copy(m_aNextServer, pAddress);
 		if(g_Config.m_ClConnectSessionMode == 1)

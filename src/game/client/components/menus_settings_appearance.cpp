@@ -928,11 +928,11 @@ void CMenus::RenderSettingsTexStudio(CUIRect MainView)
 	{
 		MainView.VSplitMid(&LeftView, &RightView, MarginBetweenViews);
 
-		Ui()->DoLabel_AutoLineSize("TexStudio game tools", HeadlineFontSize, TEXTALIGN_ML, &LeftView, HeadlineHeight);
+		Ui()->DoLabel_AutoLineSize(Localize("TexStudio game tools"), HeadlineFontSize, TEXTALIGN_ML, &LeftView, HeadlineHeight);
 		LeftView.HSplitTop(MarginSmall, nullptr, &LeftView);
 
-		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClShowGrenadePath, "Show grenade path while the hook collision key (E) is held", &g_Config.m_ClShowGrenadePath, &LeftView, LineSize);
-		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClShowGrenadeTimer, "Show grenade explode timer (bar left of your tee)", &g_Config.m_ClShowGrenadeTimer, &LeftView, LineSize);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClShowGrenadePath, Localize("Show grenade path while the hook collision key (E) is held"), &g_Config.m_ClShowGrenadePath, &LeftView, LineSize);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClShowGrenadeTimer, Localize("Show grenade explode timer (bar left of your tee)"), &g_Config.m_ClShowGrenadeTimer, &LeftView, LineSize);
 		{
 			CUIRect Note;
 			LeftView.HSplitTop(LineSize, &Note, &LeftView);
@@ -944,27 +944,29 @@ void CMenus::RenderSettingsTexStudio(CUIRect MainView)
 		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClCrosshairGlow, Localize("Show crosshair glow"), &g_Config.m_ClCrosshairGlow, &LeftView, LineSize);
 		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClSpecCenterCross, Localize("Show middle cross when spectating"), &g_Config.m_ClSpecCenterCross, &LeftView, LineSize);
 		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClSpecCursorAll, Localize("Show all players' cursors when spectating"), &g_Config.m_ClSpecCursorAll, &LeftView, LineSize);
-		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClSpecAutoBack, "After /spec, go back with /spec right away (auto unspec)", &g_Config.m_ClSpecAutoBack, &LeftView, LineSize);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClSpecAutoBack, Localize("After /spec, go back with /spec right away (auto unspec)"), &g_Config.m_ClSpecAutoBack, &LeftView, LineSize);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClMultipleGames, Localize("Multiple games (Games bar in the Esc menu, a new session when joining another server)"), &g_Config.m_ClMultipleGames, &LeftView, LineSize);
+		if(g_Config.m_ClMultipleGames)
 		{
 			CUIRect Row;
 			LeftView.HSplitTop(MarginSmall, nullptr, &LeftView);
 			LeftView.HSplitTop(LineSize, &Row, &LeftView);
-			Ui()->DoLabel(&Row, "Connecting to another server while in a game:", 13.0f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Row, Localize("Connecting to another server while in a game:"), 13.0f, TEXTALIGN_ML);
 			LeftView.HSplitTop(LineSize, &Row, &LeftView);
 			static CButtonContainer s_SessionModeButton;
-			static const char *const s_apSessionMode[3] = {"Ask: new session or leave current", "Always open in a new session", "Always leave the current server"};
+			const char *const s_apSessionMode[3] = {Localize("Ask: new session or leave current"), Localize("Always open in a new session"), Localize("Always leave the current server")};
 			if(DoButton_Menu(&s_SessionModeButton, s_apSessionMode[std::clamp(g_Config.m_ClConnectSessionMode, 0, 2)], 0, &Row))
 				g_Config.m_ClConnectSessionMode = (g_Config.m_ClConnectSessionMode + 1) % 3;
 		}
-		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_EdRestoreConnections, "At start, join again the co-create servers and games you were on when you quit", &g_Config.m_EdRestoreConnections, &LeftView, LineSize);
-		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_EdSaveHistory, "Editor: save map history copies (Ctrl+Z after opening a map again; big maps freeze for a moment at each copy)", &g_Config.m_EdSaveHistory, &LeftView, LineSize);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_EdRestoreConnections, Localize("At start, join again the co-create servers and games you were on when you quit"), &g_Config.m_EdRestoreConnections, &LeftView, LineSize);
+		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_EdSaveHistory, Localize("Editor: save map history copies (Ctrl+Z after opening a map again; big maps freeze for a moment at each copy)"), &g_Config.m_EdSaveHistory, &LeftView, LineSize);
 		// the size of new maps (the game layer popup in the editor can set it from a map)
 		CUIRect SizeRow;
 		LeftView.HSplitTop(MarginSmall, nullptr, &LeftView);
 		LeftView.HSplitTop(LineSize, &SizeRow, &LeftView);
-		Ui()->DoScrollbarOption(&g_Config.m_EdNewMapWidth, &g_Config.m_EdNewMapWidth, &SizeRow, "Editor: new map width", 50, 2000);
+		Ui()->DoScrollbarOption(&g_Config.m_EdNewMapWidth, &g_Config.m_EdNewMapWidth, &SizeRow, Localize("Editor: new map width"), 50, 2000);
 		LeftView.HSplitTop(LineSize, &SizeRow, &LeftView);
-		Ui()->DoScrollbarOption(&g_Config.m_EdNewMapHeight, &g_Config.m_EdNewMapHeight, &SizeRow, "Editor: new map height", 50, 2000);
+		Ui()->DoScrollbarOption(&g_Config.m_EdNewMapHeight, &g_Config.m_EdNewMapHeight, &SizeRow, Localize("Editor: new map height"), 50, 2000);
 	}
 
 	// 4 screens: only for the user's own copy (with the pack tools on), not in releases
@@ -981,28 +983,28 @@ void CMenus::RenderSettingsTexStudio(CUIRect MainView)
 		RightView.HSplitTop(26.0f, &SwitchRow, &RightView);
 		SwitchRow.VSplitMid(&ScreensTab, &SpecTab, MarginSmall);
 		static CButtonContainer s_ScreensTab, s_SpecTab;
-		if(DoButton_Menu(&s_ScreensTab, "4 screens", s_RightPanel == 0, &ScreensTab))
+		if(DoButton_Menu(&s_ScreensTab, Localize("4 screens"), s_RightPanel == 0, &ScreensTab))
 			s_RightPanel = 0;
-		if(DoButton_Menu(&s_SpecTab, "Spectators", s_RightPanel == 1, &SpecTab))
+		if(DoButton_Menu(&s_SpecTab, Localize("Spectators"), s_RightPanel == 1, &SpecTab))
 			s_RightPanel = 1;
 		RightView.HSplitTop(MarginSmall, nullptr, &RightView);
 	}
 	CUIRect Row;
 	if(s_RightPanel == 0)
 	{
-	Ui()->DoLabel_AutoLineSize("4 screens (only you)", HeadlineFontSize, TEXTALIGN_ML, &RightView, HeadlineHeight);
+	Ui()->DoLabel_AutoLineSize(Localize("4 screens (only you)"), HeadlineFontSize, TEXTALIGN_ML, &RightView, HeadlineHeight);
 	RightView.HSplitTop(MarginSmall, nullptr, &RightView);
 	RightView.HSplitTop(LineSize, &Row, &RightView);
 	static CButtonContainer s_ScreensButton;
-	if(DoButton_Menu(&s_ScreensButton, g_Config.m_ClScreensIndex ? "Stop 4 screens" : "Start 4 screens", 0, &Row))
+	if(DoButton_Menu(&s_ScreensButton, g_Config.m_ClScreensIndex ? Localize("Stop 4 screens") : Localize("Start 4 screens"), 0, &Row))
 		Console()->ExecuteLine(g_Config.m_ClScreensIndex ? "screens_stop" : "screens_start", IConsole::CLIENT_ID_UNSPECIFIED);
 	RightView.HSplitTop(MarginSmall, nullptr, &RightView);
 	RightView.HSplitTop(LineSize * 3.0f, &Row, &RightView);
-	Ui()->DoLabel(&Row, "This window and 3 more fill the corners of the screen; join a server in each. In a screen, the zoom key makes it big, the 2nd key full with the others small in the corner; the same key again = 4 equal screens. Esc frees the mouse to go to another screen. The window you click is the one you hear fully. Stop closes the other screens, this one stays.", 11.0f, TEXTALIGN_TL, {.m_MaxWidth = Row.w});
+	Ui()->DoLabel(&Row, Localize("This window and 3 more fill the corners of the screen; join a server in each. In a screen, the zoom key makes it big, the 2nd key full with the others small in the corner; the same key again = 4 equal screens. Esc frees the mouse to go to another screen. The window you click is the one you hear fully. Stop closes the other screens, this one stays."), 11.0f, TEXTALIGN_TL, {.m_MaxWidth = Row.w});
 
 	// the zoom keys (TexStudio's own keys, not binds: they also work while a menu is open, and all 4 screens share them)
 	static CButtonContainer s_aReader[2], s_aClear[2];
-	static const char *const s_apLabel[2] = {"Zoom key (big)", "Zoom key 2 (full, others small)"};
+	const char *const s_apLabel[2] = {Localize("Zoom key (big)"), Localize("Zoom key 2 (full, others small)")};
 	int *const apKey[2] = {&g_Config.m_ClScreensKey1, &g_Config.m_ClScreensKey3};
 	int *const apMods[2] = {&g_Config.m_ClScreensMods1, &g_Config.m_ClScreensMods3};
 	for(int i = 0; i < 2; i++)
@@ -1022,18 +1024,18 @@ void CMenus::RenderSettingsTexStudio(CUIRect MainView)
 	}
 	RightView.HSplitTop(MarginSmall, nullptr, &RightView);
 	RightView.HSplitTop(LineSize, &Row, &RightView);
-	Ui()->DoScrollbarOption(&g_Config.m_ClScreensOtherVolume, &g_Config.m_ClScreensOtherVolume, &Row, "Game sounds of other screens", 0, 100, &CUi::ms_LinearScrollbarScale, 0u, "%");
+	Ui()->DoScrollbarOption(&g_Config.m_ClScreensOtherVolume, &g_Config.m_ClScreensOtherVolume, &Row, Localize("Game sounds of other screens"), 0, 100, &CUi::ms_LinearScrollbarScale, 0u, "%");
 	RightView.HSplitTop(LineSize, &Row, &RightView);
-	Ui()->DoScrollbarOption(&g_Config.m_ClScreensOtherMapVolume, &g_Config.m_ClScreensOtherMapVolume, &Row, "Map sounds / music of other screens", 0, 100, &CUi::ms_LinearScrollbarScale, 0u, "%");
+	Ui()->DoScrollbarOption(&g_Config.m_ClScreensOtherMapVolume, &g_Config.m_ClScreensOtherMapVolume, &Row, Localize("Map sounds / music of other screens"), 0, 100, &CUi::ms_LinearScrollbarScale, 0u, "%");
 	RightView.HSplitTop(LineSize, &Row, &RightView);
-	Ui()->DoScrollbarOption(&g_Config.m_ClScreensBig, &g_Config.m_ClScreensBig, &Row, "Big screen width", 50, 90, &CUi::ms_LinearScrollbarScale, 0u, "%");
+	Ui()->DoScrollbarOption(&g_Config.m_ClScreensBig, &g_Config.m_ClScreensBig, &Row, Localize("Big screen width"), 50, 90, &CUi::ms_LinearScrollbarScale, 0u, "%");
 	RightView.HSplitTop(LineSize, &Row, &RightView);
-	Ui()->DoScrollbarOption(&g_Config.m_ClScreensCorner, &g_Config.m_ClScreensCorner, &Row, "Small screens size (key 2)", 5, 33, &CUi::ms_LinearScrollbarScale, 0u, "%");
+	Ui()->DoScrollbarOption(&g_Config.m_ClScreensCorner, &g_Config.m_ClScreensCorner, &Row, Localize("Small screens size (key 2)"), 5, 33, &CUi::ms_LinearScrollbarScale, 0u, "%");
 
 	} // end 4 screens panel
 	else
 	{
-	Ui()->DoLabel_AutoLineSize("Spectators (other servers)", HeadlineFontSize, TEXTALIGN_ML, &RightView, HeadlineHeight);
+	Ui()->DoLabel_AutoLineSize(Localize("Spectators (other servers)"), HeadlineFontSize, TEXTALIGN_ML, &RightView, HeadlineHeight);
 	// players of other servers with the same name and map, drawn in this client (hidden spectator helpers)
 	RightView.HSplitTop(MarginSmall, nullptr, &RightView);
 	RightView.HSplitTop(LineSize, &Row, &RightView);
@@ -1041,14 +1043,14 @@ void CMenus::RenderSettingsTexStudio(CUIRect MainView)
 	{
 		// each screen of the 4 screens has its own settings here (and its own ghosts)
 		char aScreen[64];
-		str_format(aScreen, sizeof(aScreen), "Other servers - settings of screen %d", g_Config.m_ClScreensIndex);
+		str_format(aScreen, sizeof(aScreen), Localize("Other servers - settings of screen %d"), g_Config.m_ClScreensIndex);
 		Ui()->DoLabel(&Row, aScreen, 13.0f, TEXTALIGN_ML);
 		RightView.HSplitTop(LineSize, &Row, &RightView);
 	}
 	{
 		// the helpers never start by themselves: this switch is off at every start of the game
 		static CButtonContainer s_WatchOnButton;
-		if(DoButton_Menu(&s_WatchOnButton, g_Config.m_ClWatchOn ? "Spectator helpers: ON (click to stop)" : "Spectator helpers: OFF (click to start)", g_Config.m_ClWatchOn, &Row))
+		if(DoButton_Menu(&s_WatchOnButton, g_Config.m_ClWatchOn ? Localize("Spectator helpers: ON (click to stop)") : Localize("Spectator helpers: OFF (click to start)"), g_Config.m_ClWatchOn, &Row))
 		{
 			g_Config.m_ClWatchOn ^= 1;
 			if(g_Config.m_ClWatchOn && g_Config.m_ClWatchServers <= 0)
@@ -1061,19 +1063,19 @@ void CMenus::RenderSettingsTexStudio(CUIRect MainView)
 		Ui()->DoLabel(&Row, GameClient()->m_WatchServers.Status(), 12.0f, TEXTALIGN_ML, {.m_MaxWidth = Row.w});
 		RightView.HSplitTop(LineSize, &Row, &RightView);
 	}
-	Ui()->DoScrollbarOption(&g_Config.m_ClWatchServers, &g_Config.m_ClWatchServers, &Row, g_Config.m_ClWatchServers >= 50 ? "Other servers to show: all" : "Other servers to show (50 = all)", 0, 50, &CUi::ms_LinearScrollbarScale);
+	Ui()->DoScrollbarOption(&g_Config.m_ClWatchServers, &g_Config.m_ClWatchServers, &Row, g_Config.m_ClWatchServers >= 50 ? Localize("Other servers to show: all") : Localize("Other servers to show (50 = all)"), 0, 50, &CUi::ms_LinearScrollbarScale);
 	RightView.HSplitTop(LineSize, &Row, &RightView);
-	Ui()->DoScrollbarOption(&g_Config.m_ClWatchInterval, &g_Config.m_ClWatchInterval, &Row, "Look for new servers every", 10, 600, &CUi::ms_LinearScrollbarScale, 0u, " s");
+	Ui()->DoScrollbarOption(&g_Config.m_ClWatchInterval, &g_Config.m_ClWatchInterval, &Row, Localize("Look for new servers every"), 10, 600, &CUi::ms_LinearScrollbarScale, 0u, " s");
 	RightView.HSplitTop(MarginSmall, nullptr, &RightView);
 	RightView.HSplitTop(LineSize, &Row, &RightView);
 	{
 		CUIRect Match, Find;
 		Row.VSplitMid(&Match, &Find, MarginSmall);
 		static CButtonContainer s_WatchMatchButton, s_WatchFindButton;
-		static const char *const s_apMatch[3] = {"Servers: same name + map", "Servers: same map (all)", "Servers: same map, same community"};
+		const char *const s_apMatch[3] = {Localize("Servers: same name + map"), Localize("Servers: same map (all)"), Localize("Servers: same map, same community")};
 		if(DoButton_Menu(&s_WatchMatchButton, s_apMatch[std::clamp(g_Config.m_ClWatchMatch, 0, 2)], 0, &Match))
 			g_Config.m_ClWatchMatch = (g_Config.m_ClWatchMatch + 1) % 3;
-		if(DoButton_Menu(&s_WatchFindButton, "Find servers now", 0, &Find))
+		if(DoButton_Menu(&s_WatchFindButton, Localize("Find servers now"), 0, &Find))
 			GameClient()->m_WatchServers.FindNow();
 	}
 	RightView.HSplitTop(MarginSmall, nullptr, &RightView);
@@ -1083,9 +1085,9 @@ void CMenus::RenderSettingsTexStudio(CUIRect MainView)
 		static CButtonContainer s_WatchAllButton;
 		char aAll[128];
 		if(GameClient()->m_WatchServers.NumWaiting() > 0)
-			str_format(aAll, sizeof(aAll), "Connecting to all servers: %d waiting", GameClient()->m_WatchServers.NumWaiting());
+			str_format(aAll, sizeof(aAll), Localize("Connecting to all servers: %d waiting"), GameClient()->m_WatchServers.NumWaiting());
 		else
-			str_copy(aAll, "Connect to all servers (old helpers leave first)");
+			str_copy(aAll, Localize("Connect to all servers (old helpers leave first)"));
 		if(DoButton_Menu(&s_WatchAllButton, aAll, 0, &Row))
 		{
 			g_Config.m_ClWatchOn = 1;
@@ -1099,16 +1101,16 @@ void CMenus::RenderSettingsTexStudio(CUIRect MainView)
 		static CButtonContainer s_WatchSolidButton;
 		CUIRect Look, Sound;
 		Row.VSplitMid(&Look, &Sound, MarginSmall);
-		if(DoButton_Menu(&s_WatchSolidButton, g_Config.m_ClWatchSolid ? "Look: like real players" : "Look: see-through ghosts", 0, &Look))
+		if(DoButton_Menu(&s_WatchSolidButton, g_Config.m_ClWatchSolid ? Localize("Look: like real players") : Localize("Look: see-through ghosts"), 0, &Look))
 			g_Config.m_ClWatchSolid ^= 1;
 		static CButtonContainer s_WatchSoundsButton;
-		if(DoButton_Menu(&s_WatchSoundsButton, g_Config.m_ClWatchSounds ? "Their sounds: ON" : "Their sounds: OFF", 0, &Sound))
+		if(DoButton_Menu(&s_WatchSoundsButton, g_Config.m_ClWatchSounds ? Localize("Their sounds: ON") : Localize("Their sounds: OFF"), 0, &Sound))
 			g_Config.m_ClWatchSounds ^= 1;
 	}
 	RightView.HSplitTop(LineSize * 4.0f, &Row, &RightView);
 	{
 		char aWatch[512];
-		str_format(aWatch, sizeof(aWatch), "While you play, hidden helpers join that many other servers with your map as spectators (same name, any, or only your server's community, e.g. DDNet) while the helpers button is ON (off at every start), and their players show here like ghosts with the server number. 0 = off. They leave when you leave or the map changes. Spectating: hold the spectate key, the other servers' players are listed on the right (mouse wheel scrolls); in free view a left click follows the nearest one. Now: %d helpers, %d players shown.",
+		str_format(aWatch, sizeof(aWatch), Localize("While you play, hidden helpers join that many other servers with your map as spectators (same name, any, or only your server's community, e.g. DDNet) while the helpers button is ON (off at every start), and their players show here like ghosts with the server number. 0 = off. They leave when you leave or the map changes. Spectating: hold the spectate key, the other servers' players are listed on the right (mouse wheel scrolls); in free view a left click follows the nearest one. Now: %d helpers, %d players shown."),
 			GameClient()->m_WatchServers.NumHelpers(), GameClient()->m_WatchServers.NumShown());
 		Ui()->DoLabel(&Row, aWatch, 11.0f, TEXTALIGN_TL, {.m_MaxWidth = Row.w});
 	}
@@ -1120,7 +1122,7 @@ void CMenus::RenderSettingsTexStudio(CUIRect MainView)
 	RightView.HSplitTop(MarginSmall, nullptr, &RightView);
 	RightView.HSplitTop(LineSize, &Row, &RightView);
 	static CButtonContainer s_ScreensDefaultButton;
-	if(DoButton_Menu(&s_ScreensDefaultButton, "Default 4 screens settings", 0, &Row))
+	if(DoButton_Menu(&s_ScreensDefaultButton, Localize("Default 4 screens settings"), 0, &Row))
 	{
 		g_Config.m_ClScreensKey1 = g_Config.m_ClScreensMods1 = 0;
 		g_Config.m_ClScreensKey2 = g_Config.m_ClScreensMods2 = 0;

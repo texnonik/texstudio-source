@@ -130,6 +130,7 @@ MACRO_CONFIG_INT(ClWatchSolid, cl_watch_solid, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG
 MACRO_CONFIG_STR(ClWatchExtra, cl_watch_extra, 256, "", CFGFLAG_CLIENT | CFGFLAG_SAVE, "TexStudio: more servers to show the players of with cl_watch_servers, by address, comma separated (e.g. 192.168.0.5:8303)")
 MACRO_CONFIG_INT(ClWatchChild, cl_watch_child, 0, 0, 1, CFGFLAG_CLIENT, "TexStudio: set by the client, 1 in a hidden helper that spectates another server for cl_watch_servers")
 MACRO_CONFIG_INT(ClWatchPort, cl_watch_port, 0, 0, 65535, CFGFLAG_CLIENT, "TexStudio: set by the client, the port of the main client a helper sends to")
+MACRO_CONFIG_INT(ClMultipleGames, cl_multiple_games, 1, 0, 1, CFGFLAG_SAVE | CFGFLAG_CLIENT, "TexStudio: games in more windows at once (the Games bar, a new session when joining another server); 0 = like DDNet, one game")
 MACRO_CONFIG_INT(ClGameChild, cl_game_child, 0, 0, 2147483647, CFGFLAG_CLIENT, "TexStudio: set by the client, the process id of the main window in a window of another game (0 = the main window)")
 MACRO_CONFIG_INT(ClGameShow, cl_game_show, 0, 0, 1, CFGFLAG_CLIENT, "TexStudio: set by the client, a new game window shows itself when it starts")
 MACRO_CONFIG_INT(ClGameNewNext, cl_game_new_next, 0, 0, 1, CFGFLAG_CLIENT, "TexStudio: set by the menu, the next server you join opens in a new game window (this game stays)")

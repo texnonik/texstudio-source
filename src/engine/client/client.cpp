@@ -645,7 +645,7 @@ void CClient::Connect(const char *pAddress, const char *pPassword)
 	if(g_Config.m_ClGameNewNext)
 	{
 		g_Config.m_ClGameNewNext = 0;
-		if(m_State != IClient::STATE_OFFLINE)
+		if(m_State != IClient::STATE_OFFLINE && g_Config.m_ClMultipleGames)
 		{
 			StartGameWindow(pAddress, pPassword, true);
 			return;
@@ -5418,8 +5418,9 @@ void CClient::UpdateInstanceFiles()
 
 // TexStudio multiple games ------------------------------------------------------------------------------------------
 
-// TexStudio multiple games: a game window runs when its process is there and it wrote its file in the last 5 s (process ids
-// are used again: an old id in show.txt must not hide the window)
+// TexStudio multiple games: a game window runs when its process is there and it wrote its file in the last 2 minutes
+// (process ids are used again: an old id in show.txt must not hide the window). Not a few seconds: a game window loading a
+// big map (a co-create save or autosave reloads the game server) is busy for a while and must stay the shown one
 bool GameWindowRunning(IStorage *pStorage, int Pid)
 {
 	if(Pid <= 0 || !process_id_alive(Pid))
@@ -5438,7 +5439,7 @@ bool GameWindowRunning(IStorage *pStorage, int Pid)
 			break;
 		}
 	free(pText);
-	return Time > 0 && std::llabs((long long)time_timestamp() - Time) <= 5;
+	return Time > 0 && std::llabs((long long)time_timestamp() - Time) <= 120;
 }
 
 static void WriteGamesFile(IStorage *pStorage, const char *pName, const char *pText)
@@ -5451,8 +5452,12 @@ static void WriteGamesFile(IStorage *pStorage, const char *pName, const char *pT
 		return;
 	io_write(File, pText, str_length(pText));
 	io_close(File);
-	pStorage->RemoveFile(pName, IStorage::TYPE_SAVE);
-	pStorage->RenameFile(aTmp, pName, IStorage::TYPE_SAVE);
+	// replaced in one step: removing it first let another window read "no file" in between and switch the shown game
+	if(!pStorage->RenameFile(aTmp, pName, IStorage::TYPE_SAVE))
+	{
+		pStorage->RemoveFile(pName, IStorage::TYPE_SAVE);
+		pStorage->RenameFile(aTmp, pName, IStorage::TYPE_SAVE);
+	}
 }
 
 void CClient::StartGameWindow(const char *pAddress, const char *pPassword, bool Show)
@@ -5485,6 +5490,39 @@ void CClient::UpdateGames()
 		return;
 	m_NextGamesUpdate = Now + time_freq() / 5;
 	const int Me = process_id();
+	// switched off (main window only; game windows were started while it was on): close the other game windows, show this one
+	if(!g_Config.m_ClMultipleGames && !g_Config.m_ClGameChild)
+	{
+		if(m_MultipleGamesWasOn)
+		{
+			m_MultipleGamesWasOn = false;
+			std::vector<int> vPids;
+			Storage()->ListDirectory(IStorage::TYPE_SAVE, "games", [](const char *pName, int IsDir, int StorageType, void *pUser) {
+				int Pid = 0;
+				if(!IsDir && sscanf(pName, "game_%d.txt", &Pid) == 1 && Pid > 0)
+					static_cast<std::vector<int> *>(pUser)->push_back(Pid);
+				return 0;
+			}, &vPids);
+			for(int Pid : vPids)
+				if(Pid != Me && process_id_alive(Pid))
+				{
+					char aClose[64];
+					str_format(aClose, sizeof(aClose), "games/close_%d", Pid);
+					WriteGamesFile(Storage(), aClose, "1\n");
+				}
+			char aPid[32];
+			str_format(aPid, sizeof(aPid), "%d\n", Me);
+			WriteGamesFile(Storage(), "games/show.txt", aPid);
+		}
+		if(!m_GameWindowShown)
+		{
+			m_GameWindowShown = true;
+			Graphics()->SetWindowShown(true);
+			g_Config.m_ClGameHidden = 0;
+		}
+		return;
+	}
+	m_MultipleGamesWasOn = true;
 	char aOwn[64];
 	str_format(aOwn, sizeof(aOwn), "games/game_%d.txt", Me);
 	// a game window closes with its main window
@@ -5532,7 +5570,15 @@ void CClient::UpdateGames()
 		Shown = str_toint(pText);
 		free(pText);
 	}
-	if(Shown == 0 || (Shown != Me && !GameWindowRunning(Storage(), Shown)))
+	// the shown one is taken over only after it is missing for 3 s (a file being written can't be read for a moment)
+	const bool ShownMissing = Shown == 0 || (Shown != Me && !GameWindowRunning(Storage(), Shown));
+	if(!ShownMissing)
+		m_GamesShownMissingSince = 0;
+	else if(m_GamesShownMissingSince == 0)
+		m_GamesShownMissingSince = Now;
+	if(ShownMissing && Now - m_GamesShownMissingSince < time_freq() * 3)
+		return;
+	if(ShownMissing)
 	{
 		// nobody (or a closed one): the main window shows
 		if(!g_Config.m_ClGameChild)
@@ -5555,6 +5601,11 @@ void CClient::UpdateGames()
 void CClient::Con_GameNew(IConsole::IResult *pResult, void *pUserData)
 {
 	CClient *pSelf = (CClient *)pUserData;
+	if(!g_Config.m_ClMultipleGames)
+	{
+		log_info("games", "multiple games are off (Settings > TexStudio)");
+		return;
+	}
 	pSelf->StartGameWindow(pResult->GetString(0), pResult->NumArguments() > 2 ? pResult->GetString(2) : nullptr, pResult->NumArguments() > 1 ? pResult->GetInteger(1) != 0 : true);
 }
 

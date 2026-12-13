@@ -2726,3 +2726,159 @@ Show cursor
 
 Works only in /practice
 == Работает только в /practice
+
+TexStudio game tools
+== Игровые инструменты TexStudio
+
+Show grenade path while the hook collision key (E) is held
+== Показывать путь гранаты, пока зажата клавиша показа хука (E)
+
+Show grenade explode timer (bar left of your tee)
+== Показывать таймер взрыва гранаты (полоска слева от ти)
+
+Show crosshair glow
+== Подсветка прицела
+
+Show middle cross when spectating
+== Крестик в центре при наблюдении
+
+Show all players' cursors when spectating
+== Курсоры всех игроков при наблюдении
+
+After /spec, go back with /spec right away (auto unspec)
+== После /spec сразу вернуться через /spec (авто-выход)
+
+Multiple games (Games bar in the Esc menu, a new session when joining another server)
+== Несколько игр (панель игр в Esc, новая сессия на другом сервере)
+
+Connecting to another server while in a game:
+== Подключение к другому серверу во время игры:
+
+Ask: new session or leave current
+== Спрашивать: новая сессия или выйти из текущей
+
+Always open in a new session
+== Всегда открывать в новой сессии
+
+Always leave the current server
+== Всегда выходить с текущего сервера
+
+At start, join again the co-create servers and games you were on when you quit
+== При запуске снова заходить туда, где вы были при выходе
+
+Editor: save map history copies (Ctrl+Z after opening a map again; big maps freeze for a moment at each copy)
+== Редактор: копии истории карты (Ctrl+Z после открытия; большие карты на миг замирают)
+
+Editor: new map width
+== Редактор: ширина новой карты
+
+Editor: new map height
+== Редактор: высота новой карты
+
+4 screens
+== 4 экрана
+
+4 screens (only you)
+== 4 экрана (только вы)
+
+Stop 4 screens
+== Остановить 4 экрана
+
+Start 4 screens
+== Запустить 4 экрана
+
+This window and 3 more fill the corners of the screen; join a server in each. In a screen, the zoom key makes it big, the 2nd key full with the others small in the corner; the same key again = 4 equal screens. Esc frees the mouse to go to another screen. The window you click is the one you hear fully. Stop closes the other screens, this one stays.
+== Это окно и ещё 3 занимают углы экрана; зайдите на сервер в каждом. В экране клавиша зума делает его большим, 2-я клавиша - на весь экран, а остальные маленькими в углу; та же клавиша снова = 4 равных экрана. Esc освобождает мышь, чтобы перейти в другой экран. Окно, по которому вы кликнули, слышно полностью. Остановить закрывает другие экраны, это остаётся.
+
+Zoom key (big)
+== Клавиша зума (большой)
+
+Zoom key 2 (full, others small)
+== Клавиша зума 2 (весь экран, остальные маленькие)
+
+Game sounds of other screens
+== Игровые звуки других экранов
+
+Map sounds / music of other screens
+== Звуки карты / музыка других экранов
+
+Big screen width
+== Ширина большого экрана
+
+Small screens size (key 2)
+== Размер маленьких экранов (клавиша 2)
+
+Spectators (other servers)
+== Наблюдатели (другие серверы)
+
+Other servers - settings of screen %d
+== Другие серверы - настройки экрана %d
+
+Spectator helpers: ON (click to stop)
+== Помощники-наблюдатели: ВКЛ (нажмите, чтобы остановить)
+
+Spectator helpers: OFF (click to start)
+== Помощники-наблюдатели: ВЫКЛ (нажмите, чтобы запустить)
+
+Other servers to show: all
+== Показывать другие серверы: все
+
+Other servers to show (50 = all)
+== Показывать другие серверы (50 = все)
+
+Look for new servers every
+== Искать новые серверы каждые
+
+Servers: same name + map
+== Серверы: то же имя + карта
+
+Servers: same map (all)
+== Серверы: та же карта (все)
+
+Servers: same map, same community
+== Серверы: та же карта, то же сообщество
+
+Find servers now
+== Найти серверы сейчас
+
+Connecting to all servers: %d waiting
+== Подключение ко всем серверам: ждут %d
+
+Connect to all servers (old helpers leave first)
+== Подключиться ко всем серверам (старые помощники сначала выходят)
+
+Look: like real players
+== Вид: как настоящие игроки
+
+Look: see-through ghosts
+== Вид: прозрачные призраки
+
+Their sounds: ON
+== Их звуки: ВКЛ
+
+Their sounds: OFF
+== Их звуки: ВЫКЛ
+
+While you play, hidden helpers join that many other servers with your map as spectators (same name, any, or only your server's community, e.g. DDNet) while the helpers button is ON (off at every start), and their players show here like ghosts with the server number. 0 = off. They leave when you leave or the map changes. Spectating: hold the spectate key, the other servers' players are listed on the right (mouse wheel scrolls); in free view a left click follows the nearest one. Now: %d helpers, %d players shown.
+== Пока вы играете, скрытые помощники заходят наблюдателями на столько других серверов с вашей картой (то же имя, любые или только сообщество вашего сервера, например DDNet), пока кнопка помощников ВКЛ (выключена при каждом запуске), и их игроки видны здесь как призраки с номером сервера. 0 = выкл. Они выходят, когда вы выходите или меняется карта. Наблюдение: зажмите клавишу наблюдения, игроки других серверов перечислены справа (колесо мыши прокручивает); в свободном обзоре левый клик следует за ближайшим. Сейчас: помощников %d, показано игроков %d.
+
+Default 4 screens settings
+== Настройки 4 экранов по умолчанию
+
+Games:
+== Игры:
+
+not in a game
+== не в игре
+
+Main
+== Главное
+
+The main window (the editor); it isn't in a game.
+== Главное окно (редактор); оно не в игре.
+
+Close this game (it leaves its server).
+== Закрыть эту игру (она выйдет с сервера).
+
+Leave the main window's server (the window stays).
+== Выйти с сервера главного окна (окно остаётся).
