@@ -2724,5 +2724,5 @@ not bound
 Show cursor
 == Показать курсор
 
-Works only in /practice or on a local server
-== Работает только в /practice или на локальном сервере
+Works only in /practice
+== Работает только в /practice

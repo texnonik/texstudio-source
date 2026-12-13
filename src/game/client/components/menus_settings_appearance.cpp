@@ -938,7 +938,7 @@ void CMenus::RenderSettingsTexStudio(CUIRect MainView)
 			LeftView.HSplitTop(LineSize, &Note, &LeftView);
 			Note.VSplitLeft(20.0f, nullptr, &Note);
 			TextRender()->TextColor(0.7f, 0.7f, 0.7f, 1.0f);
-			Ui()->DoLabel(&Note, Localize("Works only in /practice or on a local server"), 12.0f, TEXTALIGN_ML);
+			Ui()->DoLabel(&Note, Localize("Works only in /practice"), 12.0f, TEXTALIGN_ML);
 			TextRender()->TextColor(TextRender()->DefaultTextColor());
 		}
 		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClCrosshairGlow, Localize("Show crosshair glow"), &g_Config.m_ClCrosshairGlow, &LeftView, LineSize);
