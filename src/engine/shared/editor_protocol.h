@@ -125,6 +125,58 @@ struct SEditArea
 	bool Contains(int x, int y) const { return x >= m_X0 && x <= m_X1 && y >= m_Y0 && y <= m_Y1; }
 };
 
+// TexStudio: a quad (raw map bytes: the first 4 points are its corners, int x, y in 1/1024 pixels) lies inside the
+// areas when all 4 corners are inside one of them (measured in tiles like the game layer, the right/bottom tile edge
+// counts as inside)
+inline bool QuadInsideAreas(const uint8_t *pQuad, const std::vector<const SEditArea *> &vpAreas)
+{
+	const auto &&Int = [&](size_t Pos) {
+		uint32_t Value;
+		std::memcpy(&Value, pQuad + Pos, sizeof(Value));
+		return (int64_t)(int32_t)Value;
+	};
+	for(int Corner = 0; Corner < 4; Corner++)
+	{
+		const int64_t X = Int(Corner * 8), Y = Int(Corner * 8 + 4);
+		const bool Inside = std::any_of(vpAreas.begin(), vpAreas.end(), [&](const SEditArea *pArea) {
+			return X >= (int64_t)pArea->m_X0 * 32 * 1024 && X <= ((int64_t)pArea->m_X1 + 1) * 32 * 1024 &&
+			       Y >= (int64_t)pArea->m_Y0 * 32 * 1024 && Y <= ((int64_t)pArea->m_Y1 + 1) * 32 * 1024;
+		});
+		if(!Inside)
+			return false;
+	}
+	return true;
+}
+
+// TexStudio: every quad that was added, changed or removed between the two lists (same quads in any order count as
+// unchanged) lies inside the areas
+inline bool QuadChangesInsideAreas(const uint8_t *pOld, size_t NumOld, const uint8_t *pNew, size_t NumNew, size_t QuadSize, const std::vector<const SEditArea *> &vpAreas)
+{
+	if(QuadSize < 32)
+		return false;
+	std::vector<std::string> vOld;
+	vOld.reserve(NumOld);
+	for(size_t i = 0; i < NumOld; i++)
+		vOld.emplace_back(reinterpret_cast<const char *>(pOld + i * QuadSize), QuadSize);
+	std::sort(vOld.begin(), vOld.end());
+	std::vector<bool> vUsed(vOld.size(), false);
+	for(size_t i = 0; i < NumNew; i++)
+	{
+		const std::string Quad(reinterpret_cast<const char *>(pNew + i * QuadSize), QuadSize);
+		auto It = std::lower_bound(vOld.begin(), vOld.end(), Quad);
+		while(It != vOld.end() && *It == Quad && vUsed[It - vOld.begin()])
+			++It;
+		if(It != vOld.end() && *It == Quad)
+			vUsed[It - vOld.begin()] = true; // the same quad as before
+		else if(!QuadInsideAreas(pNew + i * QuadSize, vpAreas))
+			return false; // added or changed outside
+	}
+	for(size_t i = 0; i < vOld.size(); i++)
+		if(!vUsed[i] && !QuadInsideAreas(reinterpret_cast<const uint8_t *>(vOld[i].data()), vpAreas))
+			return false; // removed or changed from outside
+	return true;
+}
+
 enum ESnapshotResult
 {
 	SNAPSHOT_ACCEPTED = 0,

@@ -1126,7 +1126,7 @@ void CEditor::DoToolbarLayers(CUIRect ToolBar)
 
 		// Editor servers (co-create buttons)
 		{
-			constexpr float CollabButtonsWidth = 237.0f; // TexStudio: exact sum of the slots, nothing overflows // ctrl+right click finds, small Create, small Players, areas eye, my zone, one zone, autoconnect/plug, support/heart, update/refresh
+			constexpr float CollabButtonsWidth = 258.0f; // TexStudio: exact sum of the slots, nothing overflows // ctrl+right click finds, small Create, small Players, areas eye, my zone, one zone, autoconnect/plug, support/heart, update/refresh
 			CUIRect CollabButtons = ToolbarBottom;
 			// TexStudio: always at the right end of the bottom row (the bottom right corner); the bottom row removed:
 			// they are removed with it (unless moved into another line)
@@ -4461,8 +4461,84 @@ void CEditor::Exit()
 	}
 }
 
+// TexStudio: the game chat in the editor: ed_chat_key (default T, when no brush is held: with a brush T rotates it)
+// opens a line to type, Enter sends it to the game server you are on, Esc closes; the last lines show at the bottom left
+void CEditor::RenderEditorChat()
+{
+	CGameClient *pGameClient = (CGameClient *)Kernel()->RequestInterface<IGameClient>();
+	const bool Online = Client()->State() == IClient::STATE_ONLINE;
+	if(!Online)
+	{
+		if(m_ChatOpen)
+		{
+			m_ChatOpen = false;
+			m_ChatInput.Deactivate();
+		}
+		return;
+	}
+	if(!m_ChatOpen && g_Config.m_EdChatKey[0] != '\0' && m_pBrush->IsEmpty() && m_Dialog == DIALOG_NONE && CLineInput::GetActiveInput() == nullptr &&
+		!Ui()->IsPopupOpen() && !Input()->ModifierIsPressed() && !Input()->AltIsPressed())
+	{
+		const int Key = Input()->FindKeyByName(g_Config.m_EdChatKey);
+		if(Key > KEY_FIRST && Key < KEY_LAST && Input()->KeyPress(Key))
+		{
+			m_ChatOpen = true;
+			m_ChatInput.Clear();
+			m_ChatInput.Activate(EInputPriority::UI);
+		}
+	}
+
+	Ui()->MapScreen();
+	constexpr float FontSize = 8.0f, LineH = 10.0f, Width = 260.0f;
+	const float Bottom = Ui()->Screen()->h - 22.0f;
+	std::vector<std::tuple<std::string, std::string, float>> vLines;
+	pGameClient->m_Chat.RecentLines(vLines, 8);
+	// closed: only lines of the last 15 s; open: the last 8
+	std::vector<std::string> vShow;
+	for(const auto &[Name, Text, Age] : vLines)
+		if(m_ChatOpen || Age < 15.0f)
+			vShow.push_back(Name.empty() ? Text : Name + ": " + Text);
+	float y = Bottom - (m_ChatOpen ? 14.0f : 0.0f) - vShow.size() * LineH;
+	if(!vShow.empty())
+	{
+		CUIRect Back = {125.0f, y - 2.0f, Width, vShow.size() * LineH + 4.0f};
+		Back.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.35f), IGraphics::CORNER_ALL, 3.0f);
+	}
+	for(const std::string &Line : vShow)
+	{
+		CUIRect Row = {129.0f, y, Width - 8.0f, LineH};
+		Ui()->DoLabel(&Row, Line.c_str(), FontSize, TEXTALIGN_ML);
+		y += LineH;
+	}
+	if(!m_ChatOpen)
+		return;
+	CUIRect Box = {125.0f, Bottom - 13.0f, Width, 12.0f};
+	Ui()->DoEditBox(&m_ChatInput, &Box, FontSize);
+	if(!m_ChatInput.IsActive())
+		m_ChatInput.Activate(EInputPriority::UI);
+}
+
 void CEditor::Render()
 {
+	// TexStudio: while typing in the editor chat no other key does anything (tool keys, shortcuts): Enter sends, Esc
+	// closes, then the keys of this frame are dropped (the chat line already got the typed letters)
+	if(m_ChatOpen)
+	{
+		CGameClient *pGameClient = (CGameClient *)Kernel()->RequestInterface<IGameClient>();
+		if(Input()->KeyPress(KEY_ESCAPE))
+		{
+			m_ChatOpen = false;
+			m_ChatInput.Deactivate();
+		}
+		else if(Input()->KeyPress(KEY_RETURN) || Input()->KeyPress(KEY_KP_ENTER))
+		{
+			if(m_ChatInput.GetString()[0] != '\0')
+				pGameClient->m_Chat.SendChat(0, m_ChatInput.GetString());
+			m_ChatOpen = false;
+			m_ChatInput.Deactivate();
+		}
+		Input()->Clear();
+	}
 	UpdateMapScreenshot(); // TexStudio whole map screenshot (runs over a few frames)
 	UpdatePlayTest(); // TexStudio F5: play the map from where the camera is
 	UpdateSavedBrushes();
@@ -4853,17 +4929,16 @@ void CEditor::Render()
 			if(Input()->KeyPress(KEY_MOUSE_1) || Input()->KeyPress(KEY_MOUSE_2))
 				m_PixelArt.EndPreview();
 		}
-		// TexStudio: fast-change mode takes the wheel (no zoom, no Shift+wheel number adjust)
-		const bool FastChangeWheel = m_FastChangeOn && g_Config.m_EdCtrlWheelFastChange && !m_PixelArt.IsPreviewing();
-		if(FastChangeWheel)
+		// TexStudio: Ctrl+wheel with switch blocks in the brush changes their delay (no zoom then)
+		const bool SwitchDelayWheel = !m_pBrush->IsEmpty() && Input()->ModifierIsPressed() && !Input()->ShiftIsPressed() && BrushHasSwitchDelay();
+		if(SwitchDelayWheel)
 		{
-			if(Input()->KeyPress(KEY_MOUSE_WHEEL_UP))
-				FastChangeBrushWheel(1);
 			if(Input()->KeyPress(KEY_MOUSE_WHEEL_DOWN))
-				FastChangeBrushWheel(-1);
-			FastChangeTooltip();
+				AdjustBrushSpecialTiles(false, 1, -1);
+			if(Input()->KeyPress(KEY_MOUSE_WHEEL_UP))
+				AdjustBrushSpecialTiles(false, 1, 1);
 		}
-		if(!FastChangeWheel && !(m_PixelArt.IsPreviewing() && Input()->ShiftIsPressed()) && (m_pBrush->IsEmpty() || !Input()->ShiftIsPressed()))
+		if(!SwitchDelayWheel && !(m_PixelArt.IsPreviewing() && Input()->ShiftIsPressed()) && (m_pBrush->IsEmpty() || !Input()->ShiftIsPressed()))
 		{
 			if(Input()->KeyPress(KEY_MOUSE_WHEEL_DOWN))
 				MapView()->Zoom()->ScaleValue(1.1f);
@@ -4903,16 +4978,14 @@ void CEditor::Render()
 			}
 			else if(HasTileAdjustLayer)
 			{
-				str_copy(m_aTooltip, "Use Shift+Mouse wheel up/down to adjust the tile numbers. Use Ctrl+F to change all tile numbers to the first unused number.");
+				str_copy(m_aTooltip, BrushHasSwitchDelay() ? "Shift+Mouse wheel: switch number. Ctrl+Mouse wheel: switch delay. Ctrl+F: the first unused number." : "Use Shift+Mouse wheel up/down to adjust the tile numbers. Use Ctrl+F to change all tile numbers to the first unused number.");
 			}
 			else if(HasSpeedupLayer)
 			{
 				str_copy(m_aTooltip, "Use Shift+Mouse wheel up/down to adjust the angle.");
 			}
 
-			if(FastChangeWheel)
-				FastChangeTooltip(); // mode text wins over the brush hints below
-			else if(Input()->ShiftIsPressed())
+			if(Input()->ShiftIsPressed())
 			{
 				const int AdjustModifiers = Input()->ModifierIsPressed() ? (Input()->AltIsPressed() ? 2 : 1) : 0;
 				if(Input()->KeyPress(KEY_MOUSE_WHEEL_DOWN))
@@ -5875,6 +5948,12 @@ void CEditor::HandleWriterFinishJobs()
 		auto MapIt = std::find_if(m_vpMaps.begin(), m_vpMaps.end(), [&](const std::unique_ptr<CEditorMap> &pMap) {
 			return str_comp(pMap->m_aFilename, pJob->RealFilename()) == 0;
 		});
+		// TexStudio: the map tab of the running play test was saved: its copy is written again next frame
+		// (any tab with that file: the same map can be open twice)
+		if(std::any_of(m_vpMaps.begin(), m_vpMaps.end(), [&](const std::unique_ptr<CEditorMap> &pMap) {
+			   return pMap.get() == m_pPlayTestMap && str_comp(pMap->m_aFilename, pJob->RealFilename()) == 0;
+		   }))
+			m_PlayTestResave = true;
 		if(MapIt != m_vpMaps.end())
 		{
 			const auto &pMap = *MapIt;
@@ -5893,11 +5972,25 @@ void CEditor::HandleWriterFinishJobs()
 			{
 				char aMapName[MAX_MAP_LENGTH];
 				fs_split_file_extension(fs_filename(pJob->RealFilename()), aMapName, sizeof(aMapName));
-				if(!str_comp(aMapName, CurrentServerInfo.m_aMap))
+				if(!str_comp(aMapName, CurrentServerInfo.m_aMap) && !SameAsGameMap(pJob->RealFilename()))
 					Client()->Rcon("staged_hot_reload"); // TexStudio: staged swap on the local server (falls back to hot_reload there)
 			}
 		}
 	}
+}
+
+// TexStudio: the saved file is the map the game has loaded already (e.g. the play test copy saved
+// again without changes): no reload, it would only load the same map again
+bool CEditor::SameAsGameMap(const char *pFilename)
+{
+	CGameClient *pGameClient = (CGameClient *)Kernel()->RequestInterface<IGameClient>();
+	void *pData = nullptr;
+	unsigned Size = 0;
+	if(!pGameClient->Map()->IsLoaded() || !Storage()->ReadFile(pFilename, IStorage::TYPE_SAVE, &pData, &Size))
+		return false;
+	const bool Same = (int)Size == pGameClient->Map()->Size() && sha256(pData, Size) == pGameClient->Map()->Sha256();
+	free(pData);
+	return Same;
 }
 
 bool CEditor::IsSaving(const char *pFilename) const
@@ -6165,7 +6258,6 @@ CEditorCollab *CEditor::FreeCollab(const CEditorCollab *pNot)
 
 void CEditor::OnInput(const IInput::CEvent &Event)
 {
-	FastChangeOnInput(Event); // TexStudio: double-tap Ctrl fast-change mode (never consumes the event)
 	if(m_Dialog == DIALOG_NONE && CLineInput::GetActiveInput() == nullptr && Event.m_Key == KEY_F1)
 	{
 		if((Event.m_Flags & IInput::FLAG_PRESS) != 0 && (Event.m_Flags & IInput::FLAG_REPEAT) == 0)
@@ -6214,6 +6306,7 @@ void CEditor::OnRender()
 	Ui()->DoBackButton();
 
 	Render();
+	RenderEditorChat(); // TexStudio: the game chat in the editor
 
 	MapView()->ResetMouseDeltaWorld();
 
@@ -6579,395 +6672,26 @@ CEditorHistory &CEditor::ActiveHistory()
 	}
 }
 
+// TexStudio: the brush has switch blocks that use a delay (Ctrl+wheel changes it)
+bool CEditor::BrushHasSwitchDelay()
+{
+	for(const auto &pLayer : m_pBrush->m_vpLayers)
+	{
+		std::shared_ptr<CLayerTiles> pTiles = std::dynamic_pointer_cast<CLayerTiles>(pLayer);
+		if(!pTiles || !pTiles->m_HasSwitch)
+			continue;
+		for(int i = 0; i < pTiles->m_Width * pTiles->m_Height; i++)
+			if(IsValidSwitchTile(pTiles->m_pTiles[i].m_Index) && IsSwitchTileDelayUsed(pTiles->m_pTiles[i].m_Index))
+				return true;
+	}
+	return false;
+}
+
 bool CEditor::BrushOnGameLayer()
 {
 	// TexStudio: the selected layer is the game or the front layer (a brush taken from the entities picker)
 	std::shared_ptr<CLayer> pLayer = Map()->SelectedLayer(0);
 	return pLayer && (pLayer == Map()->m_pGameLayer || pLayer == Map()->m_pFrontLayer);
-}
-
-// TexStudio: double-tap Ctrl fast-change mode (ed_ctrl_wheel_fast_change). While on, the mouse
-// wheel cycles the brush tile type only (preview under the mouse, click places as usual, placed
-// blocks are never changed); holding Shift makes the wheel change the brush switch delay only
-// until Shift is released, holding Alt makes it change the brush tile number only (Alt wins if
-// Shift+Alt are both held) until Alt is released, tap Ctrl switches the mode off (then
-// Shift+wheel is the default number adjust again), holding Ctrl while scrolling scrolls slowly
-// (4 notches per step). A "tap" is a clean press+release with no other
-// key/mouse press in between, so Ctrl+S/Z/F, Ctrl+click, Shift+wheel etc. never arm, trigger or
-// toggle the mode. Holding Ctrl and scrolling makes the tap dirty, so letting Ctrl go afterwards
-// does not switch the mode off.
-void CEditor::FastChangeOnInput(const IInput::CEvent &Event)
-{
-	if(!g_Config.m_EdCtrlWheelFastChange)
-	{
-		m_FastChangeOn = false;
-		m_FastChangeFirstTap = 0;
-		m_FastChangeSlowAccum = 0;
-		m_CtrlTapCandidate = false;
-		return;
-	}
-	if(m_Dialog != DIALOG_NONE || CLineInput::GetActiveInput() != nullptr)
-	{
-		m_CtrlTapCandidate = false;
-		m_FastChangeFirstTap = 0;
-		return;
-	}
-	const bool IsCtrl = Event.m_Key == KEY_LCTRL || Event.m_Key == KEY_RCTRL;
-	const bool IsShift = Event.m_Key == KEY_LSHIFT || Event.m_Key == KEY_RSHIFT;
-	const bool IsAlt = Event.m_Key == KEY_LALT || Event.m_Key == KEY_RALT;
-	const bool Press = (Event.m_Flags & IInput::FLAG_PRESS) != 0 && (Event.m_Flags & IInput::FLAG_REPEAT) == 0;
-	const bool Release = (Event.m_Flags & IInput::FLAG_RELEASE) != 0;
-	if(Press && !IsCtrl && !IsShift && !IsAlt)
-	{
-		// any other key/mouse/wheel press while Ctrl is held makes it a combo, not a tap
-		m_CtrlTapDirty = true;
-		m_FastChangeFirstTap = 0; // e.g. Ctrl+S twice quickly must not switch the mode on
-		return;
-	}
-	if(IsCtrl && Press)
-	{
-		if(!m_CtrlTapCandidate)
-		{
-			m_CtrlTapCandidate = true;
-			m_CtrlTapDirty = false;
-			m_CtrlTapWithShift = Input()->ShiftIsPressed();
-			m_CtrlTapWithAlt = Input()->AltIsPressed();
-			m_CtrlTapPressTime = time_get();
-		}
-	}
-	else if(IsCtrl && Release && m_CtrlTapCandidate && !Input()->KeyIsPressed(KEY_LCTRL) && !Input()->KeyIsPressed(KEY_RCTRL))
-	{
-		m_CtrlTapCandidate = false;
-		m_FastChangeSlowAccum = 0; // slow scrolling starts fresh on the next Ctrl hold
-		if(m_CtrlTapDirty)
-			return; // e.g. Ctrl was held for slow scrolling: letting go does not switch the mode off
-		if(m_FastChangeOn)
-		{
-			// single Ctrl tap cancels fast-change entirely (also with Shift held);
-			// afterwards Shift+wheel works like default again
-				m_FastChangeOn = false;
-			m_FastChangeFirstTap = 0;
-		}
-		else if(m_CtrlTapWithShift || m_CtrlTapWithAlt || Input()->ShiftIsPressed() || Input()->AltIsPressed())
-		{
-			m_FastChangeFirstTap = 0; // a Ctrl tap with Shift/Alt held never arms/activates the mode
-		}
-		else if(m_FastChangeFirstTap != 0 && m_CtrlTapPressTime - m_FastChangeFirstTap <= time_freq()) // second tap within 1 s
-		{
-			m_FastChangeOn = true;
-			m_FastChangeFirstTap = 0;
-		}
-		else
-		{
-			m_FastChangeFirstTap = m_CtrlTapPressTime; // arm the 1 s window; a single tap does nothing
-		}
-	}
-	else if(IsShift && Press)
-	{
-		// Shift is hold-only for delay scrolling (no tap toggle): pressing it during a
-		// Ctrl tap means that tap can cancel the mode but never arm/activate it
-		if(m_CtrlTapCandidate)
-			m_CtrlTapWithShift = true;
-	}
-	else if(IsAlt && Press)
-	{
-		// Alt is hold-only for number scrolling (no tap toggle), same tap rule as Shift;
-		// Alt+wheel during a Ctrl hold dirties the tap via the wheel press above, so
-		// letting Ctrl go after slow Alt scrolling does not switch the mode off
-		if(m_CtrlTapCandidate)
-			m_CtrlTapWithAlt = true;
-	}
-	// Shift/Alt release needs no state: FastChangeDelay/NumberActive() follow the held
-	// keys, so releasing them returns the wheel to tile-type cycling immediately
-}
-
-static int FastChangeCycle(const std::vector<int> &vCycle, int Current, int Direction)
-{
-	if(vCycle.empty())
-		return Current;
-	for(size_t i = 0; i < vCycle.size(); i++)
-	{
-		if(vCycle[i] == Current)
-			return vCycle[(i + vCycle.size() + Direction) % vCycle.size()];
-	}
-	return Direction > 0 ? vCycle.front() : vCycle.back();
-}
-
-void CEditor::FastChangeBrushWheel(int Direction)
-{
-	// TexStudio: fast-change changes ONLY the brush block in the mouse/hand.
-	// Already placed blocks are never changed, even if they were selected/grabbed
-	// to make the brush. Holding Shift = switch-delay scrolling while held.
-	const bool Number = FastChangeNumberActive(); // Alt held: wins over Shift-delay
-	const bool Delay = FastChangeDelayActive();
-	const int Variant = Number ? 2 : (Delay ? 1 : 0);
-	if(Variant != m_FastChangeLastVariant)
-	{
-		m_FastChangeLastVariant = Variant;
-		m_FastChangeSlowAccum = 0;
-	}
-	// holding Ctrl while scrolling = slow/fine scrolling: 4 wheel notches per step
-	if(Input()->ModifierIsPressed())
-	{
-		if((m_FastChangeSlowAccum > 0) != (Direction > 0))
-			m_FastChangeSlowAccum = 0;
-		m_FastChangeSlowAccum += Direction;
-		if(std::abs(m_FastChangeSlowAccum) < 4)
-			return;
-		m_FastChangeSlowAccum = 0;
-	}
-	else
-	{
-		m_FastChangeSlowAccum = 0;
-	}
-	if(m_pBrush->IsEmpty())
-		return;
-
-	static const std::vector<int> s_vTeleCycle = {TILE_TELECHECKOUT, TILE_TELEOUT, TILE_TELEINEVIL, TILE_TELEIN, TILE_TELECHECK, TILE_TELECHECKIN, TILE_TELECHECKINEVIL, TILE_TELEINWEAPON, TILE_TELEINHOOK};
-	static const std::vector<int> s_vSpeedupCycle = {TILE_SPEED_BOOST, TILE_SPEED_BOOST_OLD};
-	std::vector<int> vSwitchCycle = {TILE_SWITCHOPEN, TILE_SWITCHCLOSE, TILE_SWITCHTIMEDOPEN, TILE_SWITCHTIMEDCLOSE};
-	for(int i = 0; i < 256; i++)
-		if(IsValidSwitchTile(i) && std::find(vSwitchCycle.begin(), vSwitchCycle.end(), i) == vSwitchCycle.end())
-			vSwitchCycle.push_back(i);
-
-	for(const auto &pLayer : m_pBrush->m_vpLayers)
-	{
-		if(!pLayer || pLayer->m_Type != LAYERTYPE_TILES)
-			continue;
-		std::shared_ptr<CLayerTiles> pTiles = std::static_pointer_cast<CLayerTiles>(pLayer);
-		const int NumTiles = pTiles->m_Width * pTiles->m_Height;
-		if(Number)
-		{
-			// Alt held: change the brush tile number only, each tile by the same step
-			// so a multi-tile brush keeps its different numbers (never flattened),
-			// wrapping 1-255 like AdjustBrushSpecialTiles. Speedup/game/front/design
-			// tiles have no number: no-op.
-			auto &&AdjustNumber = [Direction](unsigned char &Value) {
-				Value = (unsigned char)(((int)Value - 1 + Direction + 255) % 255 + 1);
-			};
-			if(pTiles->m_HasTele)
-			{
-				std::shared_ptr<CLayerTele> pTele = std::static_pointer_cast<CLayerTele>(pLayer);
-				bool SyncedTele = false, SyncedCheckpoint = false;
-				for(int i = 0; i < NumTiles; i++)
-				{
-					const int Index = pTele->m_pTiles[i].m_Index;
-					if(!IsValidTeleTile(Index) || !IsTeleTileNumberUsedAny(Index) || !pTele->m_pTeleTile[i].m_Number)
-						continue; // CFRM tiles carry no number
-					AdjustNumber(pTele->m_pTeleTile[i].m_Number);
-					if(IsTeleTileCheckpoint(Index))
-					{
-						if(!SyncedCheckpoint)
-						{
-							SyncedCheckpoint = true;
-							pTele->m_TeleCheckpointNumber = pTele->m_pTeleTile[i].m_Number;
-							m_TeleCheckpointNumber = pTele->m_pTeleTile[i].m_Number;
-						}
-					}
-					else if(!SyncedTele)
-					{
-						SyncedTele = true;
-						pTele->m_TeleNumber = pTele->m_pTeleTile[i].m_Number;
-						m_TeleNumber = pTele->m_pTeleTile[i].m_Number;
-					}
-				}
-			}
-			else if(pTiles->m_HasSwitch)
-			{
-				std::shared_ptr<CLayerSwitch> pSwitch = std::static_pointer_cast<CLayerSwitch>(pLayer);
-				bool Synced = false;
-				for(int i = 0; i < NumTiles; i++)
-				{
-					const int Index = pSwitch->m_pTiles[i].m_Index;
-					if(!IsValidSwitchTile(Index) || !IsSwitchTileNumberUsed(Index) || !pSwitch->m_pSwitchTile[i].m_Number)
-						continue;
-					AdjustNumber(pSwitch->m_pSwitchTile[i].m_Number);
-					if(!Synced)
-					{
-						Synced = true;
-						pSwitch->m_SwitchNumber = pSwitch->m_pSwitchTile[i].m_Number;
-						m_SwitchNumber = pSwitch->m_pSwitchTile[i].m_Number;
-					}
-				}
-			}
-			else if(pTiles->m_HasTune)
-			{
-				std::shared_ptr<CLayerTune> pTune = std::static_pointer_cast<CLayerTune>(pLayer);
-				bool Synced = false;
-				for(int i = 0; i < NumTiles; i++)
-				{
-					if(!IsValidTuneTile(pTune->m_pTiles[i].m_Index) || !pTune->m_pTuneTile[i].m_Number)
-						continue;
-					AdjustNumber(pTune->m_pTuneTile[i].m_Number);
-					if(!Synced)
-					{
-						Synced = true;
-						pTune->m_TuningNumber = pTune->m_pTuneTile[i].m_Number;
-						m_TuningNumber = pTune->m_pTuneTile[i].m_Number;
-					}
-				}
-			}
-		}
-		else if(Delay)
-		{
-			if(!pTiles->m_HasSwitch)
-				continue;
-			std::shared_ptr<CLayerSwitch> pSwitch = std::static_pointer_cast<CLayerSwitch>(pLayer);
-			for(int i = 0; i < NumTiles; i++)
-			{
-				if(!IsValidSwitchTile(pSwitch->m_pTiles[i].m_Index))
-					continue;
-				pSwitch->m_pSwitchTile[i].m_Delay = (pSwitch->m_pSwitchTile[i].m_Delay + Direction + 256) % 256;
-				pSwitch->m_SwitchDelay = pSwitch->m_pSwitchTile[i].m_Delay;
-				m_SwitchDelay = pSwitch->m_pSwitchTile[i].m_Delay;
-			}
-		}
-		else if(pTiles->m_HasTele)
-		{
-			std::shared_ptr<CLayerTele> pTele = std::static_pointer_cast<CLayerTele>(pLayer);
-			for(int i = 0; i < NumTiles; i++)
-			{
-				const int Old = pTele->m_pTiles[i].m_Index;
-				if(!IsValidTeleTile(Old))
-					continue;
-				const int New = FastChangeCycle(s_vTeleCycle, Old, Direction);
-				int Number = pTele->m_pTeleTile[i].m_Number;
-				// crossing between checkpoint / tele / CFRM groups: take the number of the new
-				// group (like AdjustBrushSpecialTiles with AdjustValue 0), keep it within a group
-				if(IsTeleTileCheckpoint(New) && !IsTeleTileCheckpoint(Old))
-					Number = m_TeleCheckpointNumber ? m_TeleCheckpointNumber : 1;
-				else if(IsTeleTileNumberUsed(New, false) && !IsTeleTileNumberUsed(Old, false))
-					Number = m_TeleNumber ? m_TeleNumber : 1;
-				else if(IsTeleTileNumberUsedAny(New) && !Number)
-					Number = IsTeleTileCheckpoint(New) ? (m_TeleCheckpointNumber ? m_TeleCheckpointNumber : 1) : (m_TeleNumber ? m_TeleNumber : 1);
-				pTele->m_pTeleTile[i].m_Number = Number;
-				pTele->m_pTiles[i].m_Index = New;
-				pTele->m_pTeleTile[i].m_Type = New;
-			}
-		}
-		else if(pTiles->m_HasSwitch)
-		{
-			std::shared_ptr<CLayerSwitch> pSwitch = std::static_pointer_cast<CLayerSwitch>(pLayer);
-			for(int i = 0; i < NumTiles; i++)
-			{
-				const int Old = pSwitch->m_pTiles[i].m_Index;
-				if(!IsValidSwitchTile(Old))
-					continue;
-				const int New = FastChangeCycle(vSwitchCycle, Old, Direction);
-				pSwitch->m_pTiles[i].m_Index = New;
-				pSwitch->m_pSwitchTile[i].m_Type = New; // number, delay and flags are kept
-			}
-		}
-		else if(pTiles->m_HasSpeedup)
-		{
-			std::shared_ptr<CLayerSpeedup> pSpeedup = std::static_pointer_cast<CLayerSpeedup>(pLayer);
-			for(int i = 0; i < NumTiles; i++)
-			{
-				const int Old = pSpeedup->m_pTiles[i].m_Index;
-				if(!IsValidSpeedupTile(Old))
-					continue;
-				const int New = FastChangeCycle(s_vSpeedupCycle, Old, Direction);
-				pSpeedup->m_pTiles[i].m_Index = New;
-				pSpeedup->m_pSpeedupTile[i].m_Type = New; // angle/force/max speed are kept
-			}
-		}
-		else if(pTiles->m_HasTune)
-		{
-			// only TILE_TUNE exists, nothing to cycle (number is on Alt+wheel / Shift+wheel)
-			continue;
-		}
-		else if(pTiles->m_HasGame || pTiles->m_HasFront || BrushOnGameLayer())
-		{
-			const bool Front = pTiles->m_HasFront && !pTiles->m_HasGame;
-			for(int i = 0; i < NumTiles; i++)
-			{
-				const int Old = pTiles->m_pTiles[i].m_Index;
-				if(Old == TILE_AIR)
-					continue;
-				const bool Entity = Old >= ENTITY_OFFSET;
-				std::vector<int> vCycle;
-				for(int t = 1; t < 256; t++)
-				{
-					if((t >= ENTITY_OFFSET) != Entity)
-						continue;
-					if(Front ? IsValidFrontTile(t) : IsValidGameTile(t))
-						vCycle.push_back(t);
-				}
-				pTiles->m_pTiles[i].m_Index = FastChangeCycle(vCycle, Old, Direction);
-			}
-		}
-		// design tile layers: nothing to cycle
-	}
-}
-
-void CEditor::FastChangeTooltip()
-{
-	// current brush tile / delay for the status text
-	const char *pName = nullptr;
-	int Index = -1;
-	int Delay = -1;
-	int Number = -1;
-	for(const auto &pLayer : m_pBrush->m_vpLayers)
-	{
-		if(pLayer->m_Type != LAYERTYPE_TILES || Index >= 0)
-			continue;
-		std::shared_ptr<CLayerTiles> pTiles = std::static_pointer_cast<CLayerTiles>(pLayer);
-		for(int i = 0; i < pTiles->m_Width * pTiles->m_Height && Index < 0; i++)
-		{
-			if(pTiles->m_pTiles[i].m_Index == TILE_AIR)
-				continue;
-			Index = pTiles->m_pTiles[i].m_Index;
-			if(pTiles->m_HasSwitch)
-			{
-				Delay = std::static_pointer_cast<CLayerSwitch>(pLayer)->m_pSwitchTile[i].m_Delay;
-				if(IsSwitchTileNumberUsed(Index))
-					Number = std::static_pointer_cast<CLayerSwitch>(pLayer)->m_pSwitchTile[i].m_Number;
-			}
-			else if(pTiles->m_HasTele && IsTeleTileNumberUsedAny(Index))
-				Number = std::static_pointer_cast<CLayerTele>(pLayer)->m_pTeleTile[i].m_Number;
-			else if(pTiles->m_HasTune)
-				Number = std::static_pointer_cast<CLayerTune>(pLayer)->m_pTuneTile[i].m_Number;
-		}
-	}
-	switch(Index)
-	{
-	case TILE_TELECHECKOUT: pName = "CTO (checkpoint tele out)"; break;
-	case TILE_TELEOUT: pName = "TO (tele out)"; break;
-	case TILE_TELEINEVIL: pName = "red tele (from)"; break;
-	case TILE_TELEIN: pName = "blue tele (from)"; break;
-	case TILE_TELECHECK: pName = "CTT (checkpoint tele)"; break;
-	case TILE_TELECHECKIN: pName = "CFRM (blue)"; break;
-	case TILE_TELECHECKINEVIL: pName = "CFRM (red)"; break;
-	case TILE_TELEINWEAPON: pName = "weapon tele"; break;
-	case TILE_TELEINHOOK: pName = "hook tele"; break;
-	case TILE_SWITCHOPEN: pName = "switch open"; break;
-	case TILE_SWITCHCLOSE: pName = "switch close"; break;
-	case TILE_SWITCHTIMEDOPEN: pName = "switch timed open"; break;
-	case TILE_SWITCHTIMEDCLOSE: pName = "switch timed close"; break;
-	case TILE_SPEED_BOOST_OLD: pName = "speedup (old)"; break;
-	case TILE_TUNE: pName = "tune (only one type)"; break;
-	default: break;
-	}
-	if(FastChangeNumberActive())
-	{
-		if(Number > 0)
-			str_format(m_aTooltip, sizeof(m_aTooltip), "Fast change: brush number %d (wheel, hold Ctrl = slow) - release Alt: tile type, Ctrl: off", Number);
-		else
-			str_copy(m_aTooltip, "Fast change: brush number (wheel, tele/switch/tune tiles only, hold Ctrl = slow) - release Alt: tile type, Ctrl: off");
-	}
-	else if(FastChangeDelayActive())
-	{
-		if(Delay >= 0)
-			str_format(m_aTooltip, sizeof(m_aTooltip), "Fast change: brush switch delay %d (wheel, hold Ctrl = slow) - release Shift: tile type, hold Alt: number, Ctrl: off", Delay);
-		else
-			str_copy(m_aTooltip, "Fast change: brush switch delay (wheel, switch tiles only, hold Ctrl = slow) - release Shift: tile type, hold Alt: number, Ctrl: off");
-	}
-	else if(pName)
-		str_format(m_aTooltip, sizeof(m_aTooltip), "Fast change: %s (wheel cycles type, hold Ctrl = slow) - hold Shift: brush switch delay, hold Alt: number, Ctrl: off", pName);
-	else if(Index >= 0)
-		str_format(m_aTooltip, sizeof(m_aTooltip), "Fast change: tile %d (wheel cycles type, hold Ctrl = slow) - hold Shift: brush switch delay, hold Alt: number, Ctrl: off", Index);
-	else
-		str_copy(m_aTooltip, "Fast change on: pick a block, wheel cycles its type - hold Shift: brush switch delay, hold Alt: number, Ctrl: off");
 }
 
 void CEditor::SyncBrushSpecialFromGlobals()
@@ -7368,6 +7092,11 @@ void CEditor::UpdateSharedSessionState(bool Force)
 	CEditorMap *pMap = Map();
 	if(!pMap || !pMap->m_pGameLayer)
 		return;
+	// TexStudio: no snapshot of a co-create map: it can be huge (zones make it thousands of tiles wide, ~700 MB
+	// unpacked froze the editor for seconds at every pause and when leaving it), and co-create servers are joined
+	// again anyway (ed_restore_connections)
+	if(CollabOf(pMap) != nullptr && !CollabOf(pMap)->IsIdle())
+		return;
 	// only snapshot when something changed and editing paused briefly (or forced)
 	char aKey[IO_MAX_PATH_LENGTH + 128];
 	str_format(aKey, sizeof(aKey), "%s|%.1f|%d", pMap->m_aFilename, pMap->m_LastModifiedTime, (int)m_SelectedMap);
@@ -7434,12 +7163,15 @@ bool CEditor::LoadSharedSessionState(bool OnlyIfNewer)
 		m_SharedSessionTime = SharedTime;
 		return false;
 	}
-	if(!Load(SHARED_SESSION_MAP, IStorage::TYPE_SAVE))
+	// TexStudio: the other session was on co-create: only join those servers again (below), no copy of a map that
+	// may be a huge co-create map (it was loaded beside the co-create map itself: two ~700 MB maps at once)
+	const bool OnlyJoin = !vCoCreate.empty();
+	if(!OnlyJoin && !Load(SHARED_SESSION_MAP, IStorage::TYPE_SAVE))
 		return false;
 	m_SharedSessionTime = SharedTime;
 	// the snapshot is the other session's map: keep its real filename, so
 	// Ctrl+S in this session saves that map (only from this session)
-	if(!MapPath.empty())
+	if(!OnlyJoin && !MapPath.empty())
 	{
 		str_copy(Map()->m_aFilename, MapPath.c_str());
 		Map()->m_ValidSaveFilename = Storage()->FileExists(MapPath.c_str(), fs_is_relative_path(MapPath.c_str()) ? IStorage::TYPE_SAVE : IStorage::TYPE_ABSOLUTE);
@@ -7456,7 +7188,8 @@ bool CEditor::LoadSharedSessionState(bool OnlyIfNewer)
 		if(!Already)
 			FreeCollab()->JoinNew(Address.c_str());
 	}
-	ShowNotice("Loaded the map from your other TexStudio session (last used). Saving saves from this session.");
+	if(!OnlyJoin)
+		ShowNotice("Loaded the map from your other TexStudio session (last used). Saving saves from this session.");
 	log_info("editor/session", "loaded shared session state from pid %d", SharedPid);
 	return true;
 }

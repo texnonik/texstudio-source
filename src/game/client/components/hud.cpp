@@ -617,6 +617,10 @@ void CHud::RenderCursor()
 	const vec2 Center = GameClient()->m_Camera.m_Center;
 	CScreenRect ScreenRect = Graphics()->MapScreenToWorld(Center.x, Center.y, 100.0f, 100.0f, 100.0f, 0, 0, Graphics()->ScreenAspect(), 1.0f);
 	Graphics()->MapScreen(ScreenRect);
+	// texstudio: other players' crosshairs (and the watched player's) get smaller the more you zoom out, like the map
+	// (normal size at normal zoom or zoomed in, at least 20%); your own crosshair keeps its size
+	const float OtherScale = std::clamp(1.0f / std::max(GameClient()->m_Camera.m_Zoom, 0.01f), 0.2f, 1.0f);
+	float Scale = 1.0f;
 
 	// while spectating the own cursor is not drawn, it would stay in the middle of the screen on the watched tee
 	// /spec and /pause too: the paused flags or the spectator info the server only sends to spectators (m_SpecInfo.m_Active
@@ -651,7 +655,7 @@ void CHud::RenderCursor()
 			const int Weapon = std::max(0, CharInfo.m_Cur.m_Weapon % NUM_WEAPONS);
 			Graphics()->SetColor(1.0f, 1.0f, 1.0f, 0.6f);
 			Graphics()->TextureSet(GameClient()->m_GameSkin.m_aSpriteWeaponCursors[Weapon]);
-			Graphics()->RenderQuadContainerAsSprite(m_HudQuadContainerIndex, m_aCursorOffset[Weapon], Pos.x, Pos.y);
+			Graphics()->RenderQuadContainerAsSprite(m_HudQuadContainerIndex, m_aCursorOffset[Weapon], Pos.x, Pos.y, OtherScale, OtherScale);
 		}
 		Graphics()->SetColor(1.0f, 1.0f, 1.0f, 1.0f);
 	}
@@ -697,6 +701,7 @@ void CHud::RenderCursor()
 			return;
 		if(ClampFactor != 1.0f)
 			Alpha /= 2.0f;
+		Scale = OtherScale;
 	}
 
 	// soft pulsing glow coming from the crosshair itself, so it follows the shape of every crosshair
@@ -711,8 +716,8 @@ void CHud::RenderCursor()
 			for(int i = 0; i < 8; i++)
 			{
 				const float Angle = i * 2.0f * pi / 8.0f;
-				const vec2 Offset = vec2(std::cos(Angle), std::sin(Angle)) * (Ring * 1.2f);
-				Graphics()->RenderQuadContainerAsSprite(m_HudQuadContainerIndex, m_aCursorOffset[CurWeapon], TargetPos.x + Offset.x, TargetPos.y + Offset.y);
+				const vec2 Offset = vec2(std::cos(Angle), std::sin(Angle)) * (Ring * 1.2f * Scale);
+				Graphics()->RenderQuadContainerAsSprite(m_HudQuadContainerIndex, m_aCursorOffset[CurWeapon], TargetPos.x + Offset.x, TargetPos.y + Offset.y, Scale, Scale);
 			}
 		}
 		Graphics()->BlendNormal();
@@ -720,7 +725,7 @@ void CHud::RenderCursor()
 
 	Graphics()->SetColor(1.0f, 1.0f, 1.0f, Alpha);
 	Graphics()->TextureSet(GameClient()->m_GameSkin.m_aSpriteWeaponCursors[CurWeapon]);
-	Graphics()->RenderQuadContainerAsSprite(m_HudQuadContainerIndex, m_aCursorOffset[CurWeapon], TargetPos.x, TargetPos.y);
+	Graphics()->RenderQuadContainerAsSprite(m_HudQuadContainerIndex, m_aCursorOffset[CurWeapon], TargetPos.x, TargetPos.y, Scale, Scale);
 }
 
 void CHud::PrepareAmmoHealthAndArmorQuads()

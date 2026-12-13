@@ -792,7 +792,8 @@ bool CDataFileReader::Open(const char *pFullName, IStorage *pStorage, const char
 	if(TexStudioFastFormat)
 	{
 		FileSize = io_length(File);
-		if(FileSize <= 0)
+		// io_length seeks back to the start of the file: go on reading after the header
+		if(FileSize <= 0 || io_seek(File, sizeof(Header), EIoSeekOrigin::START) != 0)
 		{
 			io_close(File);
 			log_error("datafile", "could not determine file size");

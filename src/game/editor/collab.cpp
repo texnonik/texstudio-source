@@ -541,6 +541,28 @@ static bool HostPortFree(int CheckPort, bool Udp)
 
 void CEditorCollab::StartHosting()
 {
+	// TexStudio: this TexStudio's local server runs (F5 / Test map locally / start menu): ask first
+	{
+		CGameClient *pGameClient = (CGameClient *)Editor()->Kernel()->RequestInterface<IGameClient>();
+		if(m_LocalStage == 1)
+			return;
+		if(m_LocalStage == 0 && pGameClient->m_LocalServer.IsServerRunning())
+		{
+			m_LocalConfirm.Reset();
+			str_copy(m_LocalConfirm.m_aPositiveButtonLabel, "Yes, close it");
+			str_copy(m_LocalConfirm.m_aNegativeButtonLabel, "Cancel");
+			str_copy(m_LocalConfirm.m_aMessage, "Your local server is running. Close it first? Yes: it closes and your game moves to the new co-create game server. Cancel: it keeps running and the co-create game opens in a new game window.");
+			Ui()->ShowPopupConfirm(Ui()->Screen()->w / 2.0f - CUi::SConfirmPopupContext::POPUP_MAX_WIDTH / 2.0f, Ui()->Screen()->h / 3.0f, &m_LocalConfirm);
+			m_LocalStage = 1;
+			return;
+		}
+		if(m_LocalStage == 0)
+		{
+			// no local server: like before, but a game on another server gets the co-create game in a new window
+			m_GameNewSession = Client()->State() != IClient::STATE_OFFLINE;
+		}
+		m_LocalStage = 0;
+	}
 	if(m_State != EState::OFFLINE)
 	{
 		// TexStudio: "New server for this map" leaves the old own server running for the others
@@ -645,6 +667,37 @@ void CEditorCollab::ContinueHosting(int Port)
 // updates (rules go by the file's place). The answer is kept in editor/firewall_asked.txt.
 static constexpr const char *const FIREWALL_ASKED_FILE = "editor/firewall_asked.txt";
 
+// TexStudio: the answer to "close the local server first?"
+void CEditorCollab::AnswerLocalServerQuestion(bool Close)
+{
+	CGameClient *pGameClient = (CGameClient *)Editor()->Kernel()->RequestInterface<IGameClient>();
+	const NETADDR &Connected = Client()->ServerAddress();
+	const bool OnLocal = Client()->State() != IClient::STATE_OFFLINE && net_addr_is_local(&Connected);
+	if(Close)
+	{
+		pGameClient->m_LocalServer.KillServer();
+		m_StoppedOwnServer = true; // its game port frees in a moment: wait for it (else the game server can't open it)
+		if(OnLocal)
+			Client()->Disconnect(); // the game then joins the new game server by itself (autoconnect)
+		m_GameNewSession = !OnLocal && Client()->State() != IClient::STATE_OFFLINE;
+	}
+	else
+		m_GameNewSession = Client()->State() != IClient::STATE_OFFLINE;
+	m_LocalStage = 2;
+	StartHosting();
+}
+
+void CEditorCollab::UpdateLocalServerQuestion()
+{
+	if(m_LocalStage != 1)
+		return;
+	if(m_LocalConfirm.m_Result == CUi::SConfirmPopupContext::UNSET && Ui()->IsPopupOpen(&m_LocalConfirm))
+		return;
+	const bool Close = m_LocalConfirm.m_Result == CUi::SConfirmPopupContext::CONFIRMED;
+	m_LocalConfirm.Reset();
+	AnswerLocalServerQuestion(Close);
+}
+
 bool CEditorCollab::FirewallReady()
 {
 #if defined(CONF_FAMILY_WINDOWS)
@@ -713,6 +766,13 @@ void CEditorCollab::LaunchServer()
 	if(pHostMap->m_aFilename[0] != '\0' && pHostMap->m_ValidSaveFilename)
 	{
 		str_copy(aSaveRelative, pHostMap->m_aFilename);
+		// TexStudio: the server saves a standard map (and its game server can only load .map files):
+		// a .texmap map is saved as the .map of the same name next to it
+		if(str_endswith_nocase(aSaveRelative, ".texmap"))
+		{
+			aSaveRelative[str_length(aSaveRelative) - str_length(".texmap")] = '\0';
+			str_append(aSaveRelative, ".map");
+		}
 	}
 	else
 	{
@@ -3424,7 +3484,7 @@ std::vector<std::string> CEditorCollab::GroupKeys() const
 bool CEditorCollab::CellInOwnAreas(int Group, int x, int y) const
 {
 	// areas are drawn in the game group, the same cells count in the other groups
-	if(Group < 0 || Group >= (int)m_vServerGroups.size())
+	if(Group < 0)
 		return false;
 	return std::any_of(m_vOwnAreas.begin(), m_vOwnAreas.end(), [&](const SEditArea &Area) { return Area.Contains(x, y); });
 }
@@ -3501,7 +3561,9 @@ void CEditorCollab::FlushLocalChanges()
 	if(Fingerprint() != m_ShadowFingerprint)
 	{
 		// TexStudio: people who may not send the whole map: changed tune_zone lines go as an OP_SETTINGS (when allowed)
-		if((!(m_OwnFlags & PERM_EDIT_ALL) || AreasOnly()) && SendSettingsChanges())
+		// TexStudio: only map settings changed: everybody (also the host and admins) sends just those lines; before, a
+		// full-rights change uploaded the whole map and everybody else had to reload it (a frozen screen on big maps)
+		if(SendSettingsChanges())
 			return;
 		if(!(m_OwnFlags & PERM_EDIT_ALL) || AreasOnly())
 		{
@@ -3532,6 +3594,7 @@ void CEditorCollab::DiffLayers(bool Fast)
 {
 	bool Denied = false;
 	bool DeniedLayer = false; // TexStudio: with edit areas, a change in a layer they don't allow
+	bool DeniedQuadArea = false; // TexStudio: a quad change (partly) outside your areas
 	bool DeniedSpawn = false;
 	int DeniedTele = 0;
 	for(size_t Group = 0; Group < m_pCollabMap->m_vpGroups.size(); Group++)
@@ -3540,8 +3603,8 @@ void CEditorCollab::DiffLayers(bool Fast)
 		// TexStudio: without the whole group, tiles inside your edit areas still go through: game layers of the game
 		// group, and with PERM_AREA_GROUPS all tile layers of the ticked groups
 		const bool IsGameGroup = (int)Group == GameGroupIndex();
-		const bool HasAreas = !CanEdit && Group < m_vServerGroups.size() && !m_vOwnAreas.empty() &&
-				      (IsGameGroup || (m_OwnFlags & PERM_ZONE) || ((m_OwnFlags & PERM_AREA_GROUPS) && m_OwnGroups.count(m_vServerGroups[Group]) != 0));
+		// TexStudio: inside your areas every tile layer of every group, and quads that lie inside them
+		const bool HasAreas = !CanEdit && !m_vOwnAreas.empty(); // (the server's group list isn't needed for areas)
 		// TexStudio: areas for everybody: any tile layer of any group
 		const bool HasPublic = !CanEdit && Group < m_vServerGroups.size() && std::any_of(m_vAllZones.begin(), m_vAllZones.end(), [](const SEditArea &Zone) { return Zone.m_Group == EVERYONE_NAME; });
 		const auto &vpLayers = m_pCollabMap->m_vpGroups[Group]->m_vpLayers;
@@ -3551,7 +3614,7 @@ void CEditorCollab::DiffLayers(bool Fast)
 			if(CLayerTiles *pTiles = dynamic_cast<CLayerTiles *>(vpLayers[Layer].get()))
 			{
 				// TexStudio: areas allow only the game layers (game, front, tele, speedup, switch, tune)
-				const bool LayerOwnAreas = HasAreas && (!IsGameGroup || (m_OwnFlags & PERM_ZONE) || pTiles->m_HasGame || pTiles->m_HasFront || pTiles->m_HasTele || pTiles->m_HasSpeedup || pTiles->m_HasSwitch || pTiles->m_HasTune);
+				const bool LayerOwnAreas = HasAreas;
 				// TexStudio: the Everyone areas: game layers, or every tile layer when the host/admins allow it
 				const bool IsGameKind = pTiles->m_HasGame || pTiles->m_HasFront || pTiles->m_HasTele || pTiles->m_HasSpeedup || pTiles->m_HasSwitch || pTiles->m_HasTune;
 				const bool LayerPublic = HasPublic && (m_Zone.m_EveryoneAll || IsGameKind);
@@ -3701,7 +3764,23 @@ void CEditorCollab::DiffLayers(bool Fast)
 				const size_t Count = pQuads ? pQuads->m_vQuads.size() : pSounds->m_vSources.size();
 				if(Shadow.m_vData.size() == Count * ElementSize && (Count == 0 || mem_comp(pData, Shadow.m_vData.data(), Count * ElementSize) == 0))
 					continue;
-				if(!CanEdit)
+				// TexStudio: quads added, changed or removed only inside your areas (all 4 corners) go through
+				bool QuadsInAreas = false;
+				if(!CanEdit && pQuads != nullptr && (HasAreas || (HasPublic && m_Zone.m_EveryoneAll)))
+				{
+					std::vector<const SEditArea *> vAreas;
+					if(HasAreas)
+						for(const SEditArea &Area : m_vOwnAreas)
+							vAreas.push_back(&Area);
+					if(HasPublic && m_Zone.m_EveryoneAll)
+						for(const SEditArea &Zone : m_vAllZones)
+							if(Zone.m_Group == EVERYONE_NAME)
+								vAreas.push_back(&Zone);
+					QuadsInAreas = QuadChangesInsideAreas(Shadow.m_vData.data(), Shadow.m_vData.size() / sizeof(CQuad), pData, Count, sizeof(CQuad), vAreas);
+					for(const SEditArea *pArea : vAreas)
+					DeniedQuadArea = DeniedQuadArea || !QuadsInAreas;
+				}
+				if(!CanEdit && !QuadsInAreas)
 				{
 					Denied = true;
 					const size_t OldCount = Shadow.m_vData.size() / ElementSize;
@@ -3752,8 +3831,10 @@ void CEditorCollab::DiffLayers(bool Fast)
 		if(Time - m_LastDeniedTime > NOTICE_DURATION)
 		{
 			m_LastDeniedTime = Time;
-			if(DeniedLayer)
-				SetNotice("With edit areas you can draw only in the game layers (game, front, tele, speedup, switch, tune) and in the groups you may edit. The change was undone.");
+			if(DeniedQuadArea)
+				SetNotice("Quads can only be added, moved or deleted completely inside your area (all 4 corners). The change was undone.");
+			else if(DeniedLayer)
+				SetNotice("With edit areas you can change tiles and quads only inside your areas. Adding layers, images or groups is for the host and admins. The change was undone.");
 			else if(!m_vOwnAreas.empty())
 				SetNotice("You can only draw inside your edit areas (shown on the map). The tiles outside were undone.");
 			else
@@ -3796,10 +3877,13 @@ bool CEditorCollab::SendSettingsChanges()
 	const std::string OwnName = pOwn != nullptr ? pOwn->m_Name : "";
 	const char *pRefused = nullptr;
 	char aRefused[160];
-	if(m_Zone.m_TuneMode == 0)
+	const bool FullRights = (m_OwnFlags & (PERM_EDIT_ALL | FLAG_OWNER)) && !AreasOnly();
+	if(FullRights)
+		; // the host and admins may change any line
+	else if(m_Zone.m_TuneMode == 0)
 		pRefused = "Only the host and admins may change the map settings here.";
 	const auto &&Check = [&](const std::string &Line) {
-		if(pRefused != nullptr)
+		if(pRefused != nullptr || FullRights)
 			return;
 		const int Number = TuneZoneLineNumber(Line.c_str());
 		if(Number < 0)
@@ -3854,6 +3938,16 @@ bool CEditorCollab::SendSettingsChanges()
 	}
 	for(const std::string &New : vNew)
 		vPairs.emplace_back("", New);
+	// TexStudio: only the order changed (lines moved up/down): every line is taken out and added again in the new order
+	if(vPairs.empty())
+	{
+		if(!FullRights)
+			return false;
+		for(const std::string &Line : m_vShadowSettings)
+			vPairs.emplace_back(Line, "");
+		for(const std::string &Line : vNow)
+			vPairs.emplace_back("", Line);
+	}
 	CEditorPacker Packer;
 	Packer.AddU32(m_Epoch);
 	Packer.AddU8(OP_SETTINGS);
@@ -4502,6 +4596,28 @@ void CEditorCollab::UpdateGameServer()
 
 	const int GameState = Client()->State();
 	const float Now = Client()->GlobalTime();
+	// TexStudio: you created this server while playing on another server: its game opens in a new game window as
+	// soon as the game server is up (your game stays where it is)
+	if(m_GameNewSession && m_GameAutoConnectAllowed && m_aGameServer[0] != '\0')
+	{
+		char aAddress[256];
+		GameServerAddress(aAddress, sizeof(aAddress));
+		const char *pPort = str_rchr(aAddress, ':');
+		if(!g_Config.m_ClMultipleGames || GameState == IClient::STATE_OFFLINE || pPort == nullptr)
+			m_GameNewSession = false; // the normal autoconnect below joins it
+		else if(!HostPortFree(str_toint(pPort + 1), true))
+		{
+			m_GameNewSession = false;
+			m_GameAutoConnectAllowed = false;
+			char aCommand[512];
+			str_format(aCommand, sizeof(aCommand), "game_new \"%s\" 1 %s", aAddress, m_JoinPasswordSent.c_str());
+			Editor()->Console()->ExecuteLine(aCommand, IConsole::CLIENT_ID_UNSPECIFIED);
+			SetNotice("The co-create game opens in a new game window.");
+			return;
+		}
+		else
+			return; // the game server isn't open yet
+	}
 	// TexStudio: leaving a game server stays disconnected. Once you were in the
 	// game and are offline again (and not in our own connect attempt), any pending
 	// auto-connect/retry is cancelled - it must not pull you back to the
@@ -4574,6 +4690,13 @@ void CEditorCollab::UpdateGameServer()
 		{
 			m_ReloadPending = false;
 			SetNotice("Autoreload: you aren't connected to the game server.");
+		}
+		else if(!OnOurGameServer())
+		{
+			// TexStudio: never reload another server you play on (e.g. the local play test server: it reloaded
+			// its own map at every co-create save)
+			m_ReloadPending = false;
+			SetNotice("Autoreload: you aren't on this co-create's game server.");
 		}
 		else if(Client()->RconAuthed())
 		{
@@ -4656,6 +4779,7 @@ void CEditorCollab::UpdateGameRcon()
 void CEditorCollab::OnUpdate()
 {
 	InitInputs();
+	UpdateLocalServerQuestion();
 	// TexStudio test: join a co-create server from the console
 	if(m_Index == 0 && g_Config.m_EdCocreateConnect[0] != '\0')
 	{
@@ -4672,6 +4796,15 @@ void CEditorCollab::OnUpdate()
 		int TestDrawing;
 		if(str_comp(g_Config.m_EdCocreateGrow, "players") == 0)
 			m_TestOpenPlayers = true;
+		else if(str_comp(g_Config.m_EdCocreateGrow, "host") == 0)
+			StartHosting(); // test: like the Launch server button
+		else if(str_comp(g_Config.m_EdCocreateGrow, "host yes") == 0 || str_comp(g_Config.m_EdCocreateGrow, "host cancel") == 0)
+		{
+			// test: the answer to the local server question
+			Ui()->ClosePopupMenu(&m_LocalConfirm);
+			m_LocalConfirm.Reset();
+			AnswerLocalServerQuestion(str_comp(g_Config.m_EdCocreateGrow, "host yes") == 0);
+		}
 		else if(str_comp(g_Config.m_EdCocreateGrow, "save") == 0)
 			OnSaveRequest(); // test: like Ctrl+S on the co-create map
 		else if(sscanf(g_Config.m_EdCocreateGrow, "drawtest %d", &TestDrawing) == 1)
@@ -5307,8 +5440,55 @@ void CEditorCollab::GlideToAreas(const std::vector<SEditArea> &vAreas)
 }
 
 // TexStudio: a click on an area's delete button (hosts and admins): the first click asks, the second deletes the area
+// TexStudio: your own game tee in the editor: hold the left mouse button on it, drag and let go = /tpxy there (practice)
+bool CEditorCollab::DoGhostDragInput(vec2 MouseWorld)
+{
+	CGameClient *pGameClient = (CGameClient *)Editor()->Kernel()->RequestInterface<IGameClient>();
+	const int Own = pGameClient->m_Snap.m_LocalClientId;
+	m_GhostHovered = false;
+	if(!OnOurGameServer() || Own < 0 || Own >= MAX_CLIENTS || !m_aGhostKnown[Own])
+	{
+		m_DraggingGhost = false;
+		return false;
+	}
+	if(m_DraggingGhost)
+	{
+		m_GhostDragPos = MouseWorld;
+		str_copy(Editor()->m_aTooltip, "Let go: your tee in the game teleports here (practice). Right click: cancel.");
+		if(Ui()->MouseButton(1) || Input()->KeyPress(KEY_ESCAPE))
+		{
+			m_DraggingGhost = false;
+			return true;
+		}
+		if(!Ui()->MouseButton(0))
+		{
+			m_DraggingGhost = false;
+			char aCommand[64];
+			str_format(aCommand, sizeof(aCommand), "/tpxy %.2f %.2f", m_GhostDragPos.x / 32.0f, m_GhostDragPos.y / 32.0f);
+			pGameClient->m_Chat.SendChat(0, aCommand);
+			m_aGhostPos[Own] = m_GhostDragPos; // stays where you let go (the game moves it when the tee stands)
+		}
+		return true;
+	}
+	if(Ui()->IsPopupHovered() || distance(MouseWorld, m_aGhostPos[Own]) > 32.0f)
+		return false;
+	m_GhostHovered = true;
+	str_copy(Editor()->m_aTooltip, "Your tee in the game: drag it and let go to teleport there (practice commands must be on).");
+	if(Input()->KeyPress(KEY_MOUSE_1))
+	{
+		m_DraggingGhost = true;
+		m_GhostDragPos = MouseWorld;
+		return true;
+	}
+	return false;
+}
+
 bool CEditorCollab::DoAreaDeleteInput(vec2 MouseWorld)
 {
+	if(DoTeleSpotInput(MouseWorld))
+		return true;
+	if(DoGhostDragInput(MouseWorld))
+		return true;
 	// TexStudio: dragging an area: the outline follows the mouse in whole tiles (Shift snaps), let go = move
 	if(m_MovingArea)
 	{
@@ -5526,6 +5706,7 @@ void CEditorCollab::RenderCursors()
 		CGameClient *pGameClient = (CGameClient *)Editor()->Kernel()->RequestInterface<IGameClient>();
 		const float Blend = std::min(Client()->RenderFrameTime() * 20.0f, 1.0f);
 		RenderGameGhosts(pGameClient, GroupRect);
+		RenderTeleSpots(GroupRect);
 
 		for(const SPeer &Peer : m_vPeers)
 		{
@@ -5589,13 +5770,14 @@ void CEditorCollab::RenderCursors()
 // changes only when the tee stands on the floor (no jumping around while they fly); gone when the tee is gone.
 void CEditorCollab::RenderGameGhosts(CGameClient *pGameClient, const CScreenRect &GroupRect)
 {
-	static vec2 s_aGhostPos[MAX_CLIENTS];
-	static bool s_aGhostKnown[MAX_CLIENTS] = {};
+	vec2 *s_aGhostPos = m_aGhostPos;
+	bool *s_aGhostKnown = m_aGhostKnown;
 	if(!OnOurGameServer())
 	{
-		std::fill(std::begin(s_aGhostKnown), std::end(s_aGhostKnown), false);
+		std::fill(std::begin(m_aGhostKnown), std::end(m_aGhostKnown), false);
 		return;
 	}
+	const int Own = pGameClient->m_Snap.m_LocalClientId;
 	const float Scale = Ui()->Screen()->w / GroupRect.Width();
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
@@ -5607,18 +5789,28 @@ void CEditorCollab::RenderGameGhosts(CGameClient *pGameClient, const CScreenRect
 		}
 		const vec2 Now(Character.m_Cur.m_X, Character.m_Cur.m_Y);
 		const bool Grounded = pGameClient->Collision()->CheckPoint(Now.x + 14.0f, Now.y + 19.0f) || pGameClient->Collision()->CheckPoint(Now.x - 14.0f, Now.y + 19.0f);
-		if(Grounded || !s_aGhostKnown[i])
+		if((Grounded || !s_aGhostKnown[i]) && !(i == Own && m_DraggingGhost))
 		{
 			s_aGhostPos[i] = Now;
 			s_aGhostKnown[i] = true;
 		}
-		const vec2 Pos((s_aGhostPos[i].x - GroupRect.m_TopLeft.x) * Scale, (s_aGhostPos[i].y - GroupRect.m_TopLeft.y) * Scale);
+		const vec2 World = i == Own && m_DraggingGhost ? m_GhostDragPos : s_aGhostPos[i];
+		const vec2 Pos((World.x - GroupRect.m_TopLeft.x) * Scale, (World.y - GroupRect.m_TopLeft.y) * Scale);
 		const float Size = std::max(64.0f * Scale, 12.0f);
 		if(Pos.x < -Size || Pos.y < -Size || Pos.x > Ui()->Screen()->w + Size || Pos.y > Ui()->Screen()->h + Size)
 			continue;
 		CTeeRenderInfo TeeInfo = pGameClient->m_aClients[i].m_RenderInfo;
 		TeeInfo.m_Size = Size;
-		pGameClient->RenderTools()->RenderTee(CAnimState::GetIdle(), &TeeInfo, EMOTE_NORMAL, vec2(1.0f, 0.0f), Pos, 0.5f);
+		// your own tee: a ring while the mouse is on it or it is being dragged
+		if(i == Own && (m_GhostHovered || m_DraggingGhost))
+		{
+			Graphics()->TextureClear();
+			Graphics()->QuadsBegin();
+			Graphics()->SetColor(1.0f, 1.0f, 1.0f, m_DraggingGhost ? 0.5f : 0.3f);
+			Graphics()->DrawCircle(Pos.x, Pos.y, Size * 0.62f, 24);
+			Graphics()->QuadsEnd();
+		}
+		pGameClient->RenderTools()->RenderTee(CAnimState::GetIdle(), &TeeInfo, EMOTE_NORMAL, vec2(1.0f, 0.0f), Pos, m_DraggingGhost && i == Own ? 0.8f : 0.5f);
 		constexpr float FontSize = 9.0f;
 		const char *pName = pGameClient->m_aClients[i].m_aName;
 		CUIRect NameRect;
@@ -5679,6 +5871,308 @@ static CUi::EPopupMenuFunctionResult PopupLayerPick(void *pContext, CUIRect View
 	return CUi::POPUP_KEEP_OPEN;
 }
 
+// TexStudio: teleport spots. Each person keeps their own spot per zone in editor/tele_spots.txt (this PC only):
+// "server<TAB>zone<TAB>x y" (world units). A zone without one uses a free place standing on a block.
+static const char *TELE_SPOTS_FILE = "editor/tele_spots.txt";
+
+std::string CEditorCollab::TeleSpotKey(const std::string &Zone) const
+{
+	return std::string(m_aServerName) + "\t" + Zone;
+}
+
+void CEditorCollab::LoadTeleSpots()
+{
+	if(m_TeleSpotsLoaded)
+		return;
+	m_TeleSpotsLoaded = true;
+	char *pText = Storage()->ReadFileStr(TELE_SPOTS_FILE, IStorage::TYPE_SAVE);
+	if(!pText)
+		return;
+	const char *pLine = pText;
+	while(*pLine)
+	{
+		const char *pEnd = str_find(pLine, "\n");
+		std::string Line = pEnd ? std::string(pLine, pEnd - pLine) : std::string(pLine);
+		pLine = pEnd ? pEnd + 1 : pLine + str_length(pLine);
+		if(!Line.empty() && Line.back() == '\r')
+			Line.pop_back();
+		const size_t Tab1 = Line.find('\t');
+		const size_t Tab2 = Tab1 == std::string::npos ? std::string::npos : Line.find('\t', Tab1 + 1);
+		if(Tab2 == std::string::npos)
+			continue;
+		float X, Y;
+		if(sscanf(Line.c_str() + Tab2 + 1, "%f %f", &X, &Y) == 2)
+			m_TeleSpots[Line.substr(0, Tab2)] = vec2(X, Y);
+	}
+	free(pText);
+}
+
+void CEditorCollab::SaveTeleSpots()
+{
+	Storage()->CreateFolder("editor", IStorage::TYPE_SAVE);
+	IOHANDLE File = Storage()->OpenFile(TELE_SPOTS_FILE, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+	if(!File)
+		return;
+	for(const auto &[Key, Pos] : m_TeleSpots)
+	{
+		char aLine[64];
+		str_format(aLine, sizeof(aLine), "\t%.2f %.2f\n", Pos.x, Pos.y);
+		io_write(File, Key.c_str(), Key.size());
+		io_write(File, aLine, str_length(aLine));
+	}
+	io_close(File);
+}
+
+// the box of all areas of this zone (person) on the map
+bool CEditorCollab::ZoneBox(const std::string &Zone, SEditArea &Box) const
+{
+	bool Found = false;
+	for(const SEditArea &Area : m_vAllZones)
+	{
+		if(Area.m_Group != Zone)
+			continue;
+		if(!Found)
+			Box = Area;
+		Box.m_X0 = std::min(Box.m_X0, Area.m_X0);
+		Box.m_Y0 = std::min(Box.m_Y0, Area.m_Y0);
+		Box.m_X1 = std::max(Box.m_X1, Area.m_X1);
+		Box.m_Y1 = std::max(Box.m_Y1, Area.m_Y1);
+		Found = true;
+	}
+	return Found;
+}
+
+// your own spot of the zone, else the free place standing on a block (hook, unhook or hookthrough) nearest the
+// zone's middle (2 empty tiles: the tee's tile and the one above), else the middle
+vec2 CEditorCollab::ZoneTeleSpot(const std::string &Zone, bool *pOwn)
+{
+	LoadTeleSpots();
+	auto It = m_TeleSpots.find(TeleSpotKey(Zone));
+	if(pOwn)
+		*pOwn = It != m_TeleSpots.end();
+	if(It != m_TeleSpots.end())
+		return It->second;
+	SEditArea Box;
+	if(!ZoneBox(Zone, Box))
+		return vec2(0.0f, 0.0f);
+	const vec2 Middle((Box.m_X0 + Box.m_X1 + 1) * 16.0f, (Box.m_Y0 + Box.m_Y1 + 1) * 16.0f);
+	if(!IsCollabMapOpen() || !m_pCollabMap->m_pGameLayer)
+		return Middle;
+	const CLayerTiles *pGame = m_pCollabMap->m_pGameLayer.get();
+	const CLayerTiles *pFront = m_pCollabMap->m_pFrontLayer.get();
+	const auto &&Index = [](const CLayerTiles *pLayer, int x, int y) -> int {
+		if(!pLayer || x < 0 || y < 0 || x >= pLayer->m_Width || y >= pLayer->m_Height)
+			return -1;
+		return pLayer->m_pTiles[y * pLayer->m_Width + x].m_Index;
+	};
+	const auto &&Solid = [&](int x, int y) {
+		const int G = Index(pGame, x, y);
+		return G == TILE_SOLID || G == TILE_NOHOOK || Index(pFront, x, y) == TILE_THROUGH_ALL;
+	};
+	const auto &&Free = [&](int x, int y) {
+		return Index(pGame, x, y) == 0 && Index(pFront, x, y) <= 0;
+	};
+	const int X0 = std::max(Box.m_X0, 0), Y0 = std::max(Box.m_Y0, 1);
+	const int X1 = std::min(Box.m_X1, pGame->m_Width - 1), Y1 = std::min(Box.m_Y1, pGame->m_Height - 2);
+	float Best = -1.0f;
+	vec2 Spot = Middle;
+	for(int y = Y0; y <= Y1; y++)
+		for(int x = X0; x <= X1; x++)
+		{
+			if(!Solid(x, y + 1) || !Free(x, y) || !Free(x, y - 1))
+				continue;
+			const vec2 Pos((x + 0.5f) * 32.0f, (y + 0.5f) * 32.0f);
+			const float Dist = distance(Pos, Middle);
+			if(Best < 0.0f || Dist < Best)
+			{
+				Best = Dist;
+				Spot = Pos;
+			}
+		}
+	return Spot;
+}
+
+void CEditorCollab::GlideToWorld(vec2 World)
+{
+	if(!IsCollabMapOpen())
+		return;
+	m_GlideFrom = m_pCollabMap->m_MapViewState.m_WorldOffset;
+	m_GlideTo = World;
+	m_GlideStart = Client()->GlobalTime();
+	m_Gliding = true;
+}
+
+// moves your tee (/tpxy, or /tp NAME next to a player) and/or the editor view, as the Teleport switch says
+void CEditorCollab::TeleportTo(vec2 World, const char *pPlayerName)
+{
+	const int Mode = g_Config.m_EdTeleportMode;
+	if(Mode != 1)
+		GlideToWorld(World);
+	if(Mode == 2)
+		return;
+	if(!OnOurGameServer())
+	{
+		SetNotice(Mode == 1 ? "Your tee isn't on this co-create's game server." : "Only the view moved: your tee isn't on this co-create's game server.");
+		return;
+	}
+	CGameClient *pGameClient = (CGameClient *)Editor()->Kernel()->RequestInterface<IGameClient>();
+	char aCommand[128];
+	if(pPlayerName)
+		str_format(aCommand, sizeof(aCommand), "/tp %s", pPlayerName);
+	else
+		str_format(aCommand, sizeof(aCommand), "/tpxy %.2f %.2f", World.x / 32.0f, World.y / 32.0f);
+	pGameClient->m_Chat.SendChat(0, aCommand);
+}
+
+// after a right click on a zone in the Teleport list: the next left click on the map is your spot for that zone
+bool CEditorCollab::DoTeleSpotInput(vec2 MouseWorld)
+{
+	if(m_SettingSpotFor.empty())
+		return false;
+	if(!IsCollabMapOpen() || m_State != EState::ONLINE)
+	{
+		m_SettingSpotFor.clear();
+		return false;
+	}
+	str_format(Editor()->m_aTooltip, sizeof(Editor()->m_aTooltip), "Left click: your teleport spot for zone \"%s\" (%.1f, %.1f). Right click / Esc: cancel.", m_SettingSpotFor.c_str(), MouseWorld.x / 32.0f, MouseWorld.y / 32.0f);
+	if(Input()->KeyPress(KEY_MOUSE_2) || Input()->KeyPress(KEY_ESCAPE))
+	{
+		m_SettingSpotFor.clear();
+		return true;
+	}
+	if(Input()->KeyPress(KEY_MOUSE_1) && !Ui()->IsPopupHovered())
+	{
+		LoadTeleSpots();
+		m_TeleSpots[TeleSpotKey(m_SettingSpotFor)] = MouseWorld;
+		SaveTeleSpots();
+		char aText[160];
+		str_format(aText, sizeof(aText), "Your teleport spot for \"%s\" is set.", m_SettingSpotFor.c_str());
+		SetNotice(aText);
+		m_SettingSpotFor.clear();
+	}
+	return true;
+}
+
+// your own spots of this server's zones as small flags (and the mouse while setting one)
+void CEditorCollab::RenderTeleSpots(const CScreenRect &GroupRect)
+{
+	LoadTeleSpots();
+	const float Scale = Ui()->Screen()->w / GroupRect.Width();
+	const std::string Prefix = std::string(m_aServerName) + "\t";
+	const auto &&Draw = [&](vec2 World, const char *pName, float Alpha) {
+		const vec2 Pos((World.x - GroupRect.m_TopLeft.x) * Scale, (World.y - GroupRect.m_TopLeft.y) * Scale);
+		if(Pos.x < -100.0f || Pos.y < -100.0f || Pos.x > Ui()->Screen()->w + 100.0f || Pos.y > Ui()->Screen()->h + 100.0f)
+			return;
+		Graphics()->TextureClear();
+		Graphics()->QuadsBegin();
+		Graphics()->SetColor(0.3f, 0.9f, 1.0f, Alpha);
+		Graphics()->DrawCircle(Pos.x, Pos.y, 4.0f, 12);
+		IGraphics::CQuadItem Pole(Pos.x - 0.5f, Pos.y - 16.0f, 1.0f, 16.0f);
+		Graphics()->QuadsDrawTL(&Pole, 1);
+		IGraphics::CQuadItem Flag(Pos.x + 0.5f, Pos.y - 16.0f, 8.0f, 5.0f);
+		Graphics()->QuadsDrawTL(&Flag, 1);
+		Graphics()->QuadsEnd();
+		CUIRect Label;
+		Label.x = Pos.x + 10.0f;
+		Label.y = Pos.y - 18.0f;
+		Label.w = TextRender()->TextWidth(8.0f, pName) + 4.0f;
+		Label.h = 10.0f;
+		Label.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.4f * Alpha), IGraphics::CORNER_ALL, 2.0f);
+		Ui()->DoLabel(&Label, pName, 8.0f, TEXTALIGN_MC);
+	};
+	for(const auto &[Key, World] : m_TeleSpots)
+		if(str_startswith(Key.c_str(), Prefix.c_str()))
+			Draw(World, Key.c_str() + Prefix.size(), 0.9f);
+}
+
+// TexStudio: the teleport list: a switch for what moves (tee + view / tee / view), players on the game server
+// (/tp name) and the zones (your own spot, else a place standing on a block). Right click a zone = set your spot.
+CUi::EPopupMenuFunctionResult CEditorCollab::PopupTeleport(void *pContext, CUIRect View, bool Active)
+{
+	CEditorCollab *pThis = static_cast<CEditorCollab *>(pContext);
+	CGameClient *pGameClient = (CGameClient *)pThis->Editor()->Kernel()->RequestInterface<IGameClient>();
+	const bool InGame = pThis->OnOurGameServer();
+	CUIRect Row;
+	const auto &&Label = [&](const char *pText) {
+		View.HSplitTop(14.0f, &Row, &View);
+		pThis->Ui()->DoLabel(&Row, pText, 9.0f, TEXTALIGN_ML);
+	};
+	static const char *s_apModes[] = {"Moves: your tee + editor view", "Moves: only your tee", "Moves: only the editor view"};
+	static int s_ModeButton = 0;
+	View.HSplitTop(16.0f, &Row, &View);
+	View.HSplitTop(4.0f, nullptr, &View);
+	const int ModeClick = pThis->Editor()->DoButton_Editor(&s_ModeButton, s_apModes[std::clamp(g_Config.m_EdTeleportMode, 0, 2)], 0, &Row, BUTTONFLAG_LEFT | BUTTONFLAG_RIGHT, "What a teleport moves. Click: next choice (right click: back). Moving the tee needs practice commands on.");
+	if(ModeClick == 1)
+		g_Config.m_EdTeleportMode = (g_Config.m_EdTeleportMode + 1) % 3;
+	else if(ModeClick == 2)
+		g_Config.m_EdTeleportMode = (g_Config.m_EdTeleportMode + 2) % 3;
+
+	static int s_aPlayerIds[MAX_CLIENTS] = {};
+	Label("Teleport next to a player:");
+	int Shown = 0;
+	for(int i = 0; InGame && i < MAX_CLIENTS; i++)
+	{
+		if(!pGameClient->m_aClients[i].m_Active || i == pGameClient->m_Snap.m_LocalClientId || !pGameClient->m_Snap.m_aCharacters[i].m_Active)
+			continue;
+		View.HSplitTop(15.0f, &Row, &View);
+		View.HSplitTop(1.0f, nullptr, &View);
+		if(pThis->Editor()->DoButton_Editor(&s_aPlayerIds[i], pGameClient->m_aClients[i].m_aName, 0, &Row, BUTTONFLAG_LEFT, "Teleport next to this player."))
+		{
+			const auto &Character = pGameClient->m_Snap.m_aCharacters[i];
+			pThis->TeleportTo(vec2(Character.m_Cur.m_X, Character.m_Cur.m_Y), pGameClient->m_aClients[i].m_aName);
+			return CUi::POPUP_CLOSE_CURRENT;
+		}
+		Shown++;
+	}
+	if(!InGame)
+		Label("  (play on this co-create's game server)");
+	else if(Shown == 0)
+		Label("  (nobody else is playing)");
+	View.HSplitTop(4.0f, nullptr, &View);
+	Label("Teleport into a zone (right click: set your spot):");
+	static std::vector<int> s_vZoneIds(256), s_vResetIds(256);
+	std::vector<std::string> vNames;
+	for(const SEditArea &Zone : pThis->m_vAllZones)
+		if(std::find(vNames.begin(), vNames.end(), Zone.m_Group) == vNames.end())
+			vNames.push_back(Zone.m_Group);
+	for(size_t z = 0; z < vNames.size() && z < s_vZoneIds.size(); z++)
+	{
+		View.HSplitTop(15.0f, &Row, &View);
+		View.HSplitTop(1.0f, nullptr, &View);
+		bool Own = false;
+		const vec2 Spot = pThis->ZoneTeleSpot(vNames[z], &Own);
+		CUIRect Reset;
+		if(Own)
+		{
+			Row.VSplitRight(15.0f, &Row, &Reset);
+			Row.VSplitRight(1.0f, &Row, nullptr);
+			if(pThis->Editor()->DoButton_Editor(&s_vResetIds[z], "x", 0, &Reset, BUTTONFLAG_LEFT, "Forget your spot: this zone teleports to its default place again."))
+			{
+				pThis->m_TeleSpots.erase(pThis->TeleSpotKey(vNames[z]));
+				pThis->SaveTeleSpots();
+			}
+		}
+		char aText[128];
+		str_format(aText, sizeof(aText), "%s%s", vNames[z].c_str(), Own ? " (your spot)" : "");
+		const int Click = pThis->Editor()->DoButton_Editor(&s_vZoneIds[z], aText, 0, &Row, BUTTONFLAG_LEFT | BUTTONFLAG_RIGHT, Own ? "Click: teleport to your spot in this zone. Right click: set a new spot on the map." : "Click: teleport into this zone (a place standing on a block). Right click: set your own spot on the map.");
+		if(Click == 1)
+		{
+			pThis->TeleportTo(Spot, nullptr);
+			return CUi::POPUP_CLOSE_CURRENT;
+		}
+		if(Click == 2)
+		{
+			pThis->m_SettingSpotFor = vNames[z];
+			return CUi::POPUP_CLOSE_CURRENT;
+		}
+	}
+	if(vNames.empty())
+		Label("  (no zones on this map)");
+	View.HSplitTop(4.0f, nullptr, &View);
+	Label("To a spot: drag your own tee in the editor.");
+	return CUi::POPUP_KEEP_OPEN;
+}
+
 void CEditorCollab::DoToolbarButtons(CUIRect Rect)
 {
 	CUIRect PickButton;
@@ -5702,6 +6196,9 @@ void CEditorCollab::DoToolbarButtons(CUIRect Rect)
 	Rect.VSplitLeft(19.0f, &ZoneButton, &Rect);
 	Rect.VSplitLeft(2.0f, nullptr, &Rect);
 	Rect.VSplitLeft(19.0f, &OneZoneButton, &Rect);
+	Rect.VSplitLeft(2.0f, nullptr, &Rect);
+	CUIRect TeleportButton;
+	Rect.VSplitLeft(19.0f, &TeleportButton, &Rect);
 	Rect.VSplitLeft(2.0f, nullptr, &Rect);
 	Rect.VSplitLeft(19.0f, &AutoconnectButton, &Rect);
 
@@ -5789,6 +6286,23 @@ void CEditorCollab::DoToolbarButtons(CUIRect Rect)
 	if(Editor()->DoButton_FontIcon(&s_OneZoneButton, FontIcon::BORDER_ALL, !Online ? -1 : g_Config.m_EdCocreateDrawOneZone ? 1 : 0, &OneZoneButton, BUTTONFLAG_LEFT, "Lit: only the tiles of your zone are drawn (hosts and admins: the zone the camera is in), so big maps stay smooth. Click to draw the whole map.", IGraphics::CORNER_ALL) && Online)
 		g_Config.m_EdCocreateDrawOneZone ^= 1;
 	HoverText(&s_OneZoneButton, OneZoneButton, !Online ? "Draw one zone (only on a co-create server)" : g_Config.m_EdCocreateDrawOneZone ? "Drawing one zone only (smooth) - click to draw everything" : "Drawing the whole map - click to draw one zone only (smooth)");
+	// TexStudio: teleport your tee in the game: next to a player or into a zone (practice commands must be on)
+	static int s_TeleportButton = 0;
+	static SPopupMenuId s_PopupTeleportId;
+	const bool CanTeleport = Online && IsCollabMapOpen();
+	if(Editor()->DoButton_FontIcon(&s_TeleportButton, FontIcon::MAP, CanTeleport ? (m_SettingSpotFor.empty() ? 0 : 1) : -1, &TeleportButton, BUTTONFLAG_LEFT, "Teleport your tee in the game and/or the editor view: next to a player or into a zone. Right click a zone in the list: set your own spot. Moving the tee needs practice commands on.", IGraphics::CORNER_ALL) && CanTeleport)
+	{
+		std::set<std::string> Names;
+		for(const SEditArea &Zone : m_vAllZones)
+			Names.insert(Zone.m_Group);
+		CGameClient *pGameClient = (CGameClient *)Editor()->Kernel()->RequestInterface<IGameClient>();
+		int Players = 1;
+		for(int i = 0; OnOurGameServer() && i < MAX_CLIENTS; i++)
+			Players += pGameClient->m_aClients[i].m_Active && pGameClient->m_Snap.m_aCharacters[i].m_Active ? 1 : 0;
+		const float Height = std::min(20.0f + 14.0f * 4.0f + 8.0f + 16.0f * (Players + std::max<size_t>(Names.size(), 1)) + 10.0f, 600.0f);
+		Ui()->DoPopupMenu(&s_PopupTeleportId, TeleportButton.x, TeleportButton.y + TeleportButton.h + 2.0f, 230.0f, Height, this, PopupTeleport);
+	}
+	HoverText(&s_TeleportButton, TeleportButton, CanTeleport ? "Teleport: to a player or a zone" : "Teleport (only on a co-create server)");
 	HoverText(&s_AreasButton, AreasButton, !Online ? "Zones on the map (only on a co-create server)" : g_Config.m_EdCocreateShowAreas ? "Zones shown - click to hide" : "Zones hidden - click to show");
 
 	// TexStudio: the plug is the explicit "connect to the game server" action.
@@ -6631,12 +7145,12 @@ CUi::EPopupMenuFunctionResult CEditorCollab::PopupPlayers(void *pContext, CUIRec
 		Row = NextRow(Right);
 		SplitN(Row, 4, aButtons);
 		// TexStudio: one more zone (the next free zone place), also when the person has none (area deleted) or has some
-		if(pEditor->DoButton_Editor(&pThis->m_AddZoneButtonId, "Add zone", CanAreas ? 0 : -1, &aButtons[0], BUTTONFLAG_LEFT, "Give this person one more zone (size from Server settings) at the next free place. In it they may edit all tile layers. Each click adds another.") && CanAreas)
+		if(pEditor->DoButton_Editor(&pThis->m_AddZoneButtonId, "Add zone", CanAreas ? 0 : -1, &aButtons[0], BUTTONFLAG_LEFT, "Give this person one more zone (size from Server settings) at the next free place. In it they may edit all tile layers and quads. Each click adds another.") && CanAreas)
 			pThis->AddZone(Peer);
 		// TexStudio: areas are always in the game group
 		const int SelectedGroup = pThis->GameGroupIndex();
 		const bool GroupOk = SelectedGroup >= 0 && SelectedGroup < (int)pThis->m_vServerGroups.size();
-		if(pEditor->DoButton_Editor(&pThis->m_AddAreaButtonId, "Draw areas", CanAreas && GroupOk ? 0 : -1, &aButtons[1], BUTTONFLAG_LEFT, "Drag rectangles on the map, Shift+drag takes out. Right click or Esc when done. Inside them this person may change the game layers (or all tile layers with 'Zone: all layers').") && CanAreas && GroupOk)
+		if(pEditor->DoButton_Editor(&pThis->m_AddAreaButtonId, "Draw areas", CanAreas && GroupOk ? 0 : -1, &aButtons[1], BUTTONFLAG_LEFT, "Drag rectangles on the map, Shift+drag takes out. Right click or Esc when done. Inside them this person may change every tile layer and the quads that lie completely inside.") && CanAreas && GroupOk)
 		{
 			pThis->m_PickAreaPeer = Peer.m_Id;
 			pThis->m_PickAreaGroup = SelectedGroup;
@@ -6692,12 +7206,12 @@ CUi::EPopupMenuFunctionResult CEditorCollab::PopupPlayers(void *pContext, CUIRec
 					pThis->SendGrowZone(Peer.m_Name, Side);
 			}
 		}
+		// TexStudio: inside areas everybody may change every tile layer and the quads that lie inside (the old
+		// "Zone: all layers" switch is always on now)
 		CUIRect aFlags[2];
 		Row = NextRow(Right);
 		SplitN(Row, 2, aFlags);
-		if(pEditor->DoButton_Editor(&pThis->m_ZoneAllCheckboxId, "Zone: all layers", Checked(Peer.m_Flags & PERM_ZONE), &aFlags[0], BUTTONFLAG_LEFT, "ON: inside the areas this person may change every tile layer of every group (auto zones have this). OFF: only the game layers there.") && CanModify)
-			pThis->SendPermissions(Peer, Peer.m_Flags ^ PERM_ZONE, Peer.m_Groups);
-		if(pEditor->DoButton_Editor(&pThis->m_AreaGroupsCheckboxId, "Groups only in areas", Checked(Peer.m_Flags & PERM_AREA_GROUPS), &aFlags[1], BUTTONFLAG_LEFT, "With areas: OFF = the ticked groups below can be edited everywhere, ON = only inside the areas.") && CanModify)
+		if(pEditor->DoButton_Editor(&pThis->m_AreaGroupsCheckboxId, "Groups only in areas", Checked(Peer.m_Flags & PERM_AREA_GROUPS), &aFlags[0], BUTTONFLAG_LEFT, "With areas: OFF = the ticked groups below can be edited everywhere, ON = only inside the areas.") && CanModify)
 			pThis->SendPermissions(Peer, Peer.m_Flags ^ PERM_AREA_GROUPS, Peer.m_Groups);
 	}
 

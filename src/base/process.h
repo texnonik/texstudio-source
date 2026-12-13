@@ -26,6 +26,14 @@ int process_id();
  */
 bool process_id_alive(int pid);
 
+/**
+ * TexStudio: ends the process with this id, but only when it runs the same program file as this one
+ * (a closed game window's id could be used again by another program).
+ *
+ * @ingroup Process
+ */
+bool process_kill_same_program(int pid);
+
 #if !defined(CONF_PLATFORM_ANDROID)
 /**
  * Determines the initial window state when using @link process_execute @endlink

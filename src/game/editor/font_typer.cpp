@@ -524,6 +524,18 @@ void CFontTyper::AnalyzeTileset()
 	std::shared_ptr<CLayerTiles> pLayer = std::static_pointer_cast<CLayerTiles>(Map()->SelectedLayerType(0, LAYERTYPE_TILES));
 	const bool LayerHasLetters = pLayer && pLayer->m_Image >= 0 && pLayer->m_Image < (int)Map()->m_vpImages.size() &&
 				     FindLetterTiles(Storage(), *Map()->m_vpImages[pLayer->m_Image], m_aLetterTiles) > 0;
+	// TexStudio: on co-create without the right to add layers (people with areas): use a layer with letters that is
+	// already in the map (the game group first), never add one
+	if(!LayerHasLetters && Editor()->CollabOf(Map()) != nullptr && Editor()->CollabOf(Map())->CannotAddLayers())
+	{
+		if(!SelectExistingLetterLayer())
+		{
+			Editor()->ShowFileDialogError("There is no text layer in this map yet. Ask the host or an admin to add one (a tile layer with a tileset that has letters).");
+			return;
+		}
+		StartAnalyzedTyping();
+		return;
+	}
 	if(!LayerHasLetters && !AddLayerForLetters())
 	{
 		// no tileset with letters in the map: pick one
@@ -591,6 +603,38 @@ void CFontTyper::StartAnalyzedTyping()
 	Map()->m_FontTyperState.m_Analyzed = true;
 	Map()->m_FontTyperState.m_CursorPlaced = false;
 	Map()->m_FontTyperState.m_LineStart = std::nullopt;
+}
+
+// TexStudio: selects a tile layer of the map whose tileset has letters (the game group first, then the others)
+bool CFontTyper::SelectExistingLetterLayer()
+{
+	int GameGroup = -1;
+	for(size_t g = 0; g < Map()->m_vpGroups.size(); g++)
+		if(Map()->m_vpGroups[g]->m_GameGroup)
+			GameGroup = g;
+	std::vector<int> vOrder;
+	if(GameGroup >= 0)
+		vOrder.push_back(GameGroup);
+	for(int g = 0; g < (int)Map()->m_vpGroups.size(); g++)
+		if(g != GameGroup)
+			vOrder.push_back(g);
+	for(int g : vOrder)
+	{
+		const auto &vpLayers = Map()->m_vpGroups[g]->m_vpLayers;
+		for(size_t l = 0; l < vpLayers.size(); l++)
+		{
+			std::shared_ptr<CLayerTiles> pLayer = std::dynamic_pointer_cast<CLayerTiles>(vpLayers[l]);
+			if(!pLayer || pLayer->m_Image < 0 || pLayer->m_Image >= (int)Map()->m_vpImages.size())
+				continue;
+			CLetterTiles aTiles;
+			if(FindLetterTiles(Storage(), *Map()->m_vpImages[pLayer->m_Image], aTiles) == 0)
+				continue;
+			Map()->SelectLayer(l, g);
+			m_aLetterTiles = aTiles;
+			return true;
+		}
+	}
+	return false;
 }
 
 bool CFontTyper::AddLayerForLetters()

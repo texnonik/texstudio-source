@@ -5,6 +5,9 @@
 
 #include <zlib.h>
 
+#include <cstdarg>
+#include <cstdio>
+
 #include "demoedit.h"
 #include "friends.h"
 #include "serverbrowser.h"
@@ -5442,6 +5445,60 @@ bool GameWindowRunning(IStorage *pStorage, int Pid)
 	return Time > 0 && std::llabs((long long)time_timestamp() - Time) <= 120;
 }
 
+// TexStudio: the time a game window last wrote its file (0 = no file) and whether it says it is shown
+long long GameWindowStamp(IStorage *pStorage, int Pid, bool *pShown)
+{
+	*pShown = false;
+	char aName[64];
+	str_format(aName, sizeof(aName), "games/game_%d.txt", Pid);
+	char *pText = pStorage->ReadFileStr(aName, IStorage::TYPE_SAVE);
+	if(!pText)
+		return 0;
+	int Line = 0;
+	long long Time = 0;
+	for(const char *p = pText; *p; p++)
+		if(*p == '\n')
+		{
+			++Line;
+			if(Line == 3)
+				Time = str_toint64_base(p + 1, 10);
+			else if(Line == 4)
+				*pShown = p[1] == '1';
+		}
+	free(pText);
+	return Time;
+}
+
+// TexStudio multiple games log: games_log.txt next to texstudio.exe (synced, so a stuck switch can be looked at later)
+void GamesLog(const char *pFormat, ...)
+{
+	char aText[512];
+	va_list Args;
+	va_start(Args, pFormat);
+	std::vsnprintf(aText, sizeof(aText), pFormat, Args);
+	va_end(Args);
+	log_info("games", "%s", aText);
+	char aExe[IO_MAX_PATH_LENGTH];
+	if(fs_executable_path(aExe, sizeof(aExe)) != 0 || fs_parent_dir(aExe) != 0)
+		return;
+	char aPath[IO_MAX_PATH_LENGTH];
+	str_format(aPath, sizeof(aPath), "%s/games_log.txt", aExe);
+	// kept small: started again when it gets over 200 KB
+	IOHANDLE File = io_open(aPath, IOFLAG_READ);
+	const bool Big = File && io_length(File) > 200 * 1024;
+	if(File)
+		io_close(File);
+	File = io_open(aPath, Big ? IOFLAG_WRITE : IOFLAG_APPEND);
+	if(!File)
+		return;
+	char aTime[32];
+	str_timestamp(aTime, sizeof(aTime));
+	char aLine[640];
+	str_format(aLine, sizeof(aLine), "%s [%d%s] %s\n", aTime, process_id(), g_Config.m_ClGameChild ? " game" : " main", aText);
+	io_write(File, aLine, str_length(aLine));
+	io_close(File);
+}
+
 static void WriteGamesFile(IStorage *pStorage, const char *pName, const char *pText)
 {
 	pStorage->CreateFolder("games", IStorage::TYPE_SAVE);
@@ -5478,7 +5535,7 @@ void CClient::StartGameWindow(const char *pAddress, const char *pPassword, bool 
 	if(process_execute(aExe, EShellExecuteWindowState::FOREGROUND, apArgs, std::size(apArgs)) == INVALID_PROCESS)
 		log_error("games", "could not start a game window for '%s'", pAddress);
 	else
-		log_info("games", "new game window for '%s'", pAddress);
+		GamesLog("new game window for '%s'", pAddress);
 }
 
 void CClient::UpdateGames()
@@ -5538,6 +5595,7 @@ void CClient::UpdateGames()
 	if(Storage()->FileExists(aClose, IStorage::TYPE_SAVE))
 	{
 		Storage()->RemoveFile(aClose, IStorage::TYPE_SAVE);
+		GamesLog("asked to close: %s", g_Config.m_ClGameChild ? "closing" : "leaving the server");
 		if(g_Config.m_ClGameChild)
 		{
 			Storage()->RemoveFile(aOwn, IStorage::TYPE_SAVE);
@@ -5552,7 +5610,7 @@ void CClient::UpdateGames()
 		m_NextGamesInfo = Now + time_freq();
 		char aText[512];
 		const bool Playing = State() == IClient::STATE_ONLINE || State() == IClient::STATE_LOADING;
-		str_format(aText, sizeof(aText), "%s\n%s\n%d\n%lld\n", Playing ? m_aConnectAddressStr : "-", Playing ? m_CurrentServerInfo.m_aName : "", g_Config.m_ClGameChild ? 1 : 0, (long long)time_timestamp());
+		str_format(aText, sizeof(aText), "%s\n%s\n%d\n%lld\n%d\n", Playing ? m_aConnectAddressStr : "-", Playing ? m_CurrentServerInfo.m_aName : "", g_Config.m_ClGameChild ? 1 : 0, (long long)time_timestamp(), m_GameWindowShown ? 1 : 0);
 		WriteGamesFile(Storage(), aOwn, aText);
 	}
 	// a new game window asked to be shown when it starts
@@ -5562,6 +5620,57 @@ void CClient::UpdateGames()
 		char aPid[32];
 		str_format(aPid, sizeof(aPid), "%d\n", Me);
 		WriteGamesFile(Storage(), "games/show.txt", aPid);
+	}
+	// a game asked to close that still runs after 5 s is ended by force (only a TexStudio process)
+	for(size_t i = 0; i < m_vCloseAsked.size();)
+	{
+		const auto [Pid, Asked] = m_vCloseAsked[i];
+		if(!process_id_alive(Pid))
+		{
+			GamesLog("game %d closed", Pid);
+			m_vCloseAsked.erase(m_vCloseAsked.begin() + i);
+			continue;
+		}
+		if(Now - Asked >= time_freq() * 5)
+		{
+			const bool Killed = process_kill_same_program(Pid);
+			GamesLog("game %d didn't close in 5 s: %s", Pid, Killed ? "ended by force" : "could not end it");
+			if(Killed)
+			{
+				char aFile[64];
+				str_format(aFile, sizeof(aFile), "games/game_%d.txt", Pid);
+				Storage()->RemoveFile(aFile, IStorage::TYPE_SAVE);
+				str_format(aFile, sizeof(aFile), "games/close_%d", Pid);
+				Storage()->RemoveFile(aFile, IStorage::TYPE_SAVE);
+				GameClient()->Echo(Localize("The game window didn't answer and was closed."));
+			}
+			m_vCloseAsked.erase(m_vCloseAsked.begin() + i);
+			continue;
+		}
+		i++;
+	}
+	// a game asked to show must say "shown" within 3 s, else this window shows again
+	if(m_ShowAskedPid != 0 && Now - m_ShowAskedTime >= time_freq() * 3)
+	{
+		bool TargetShown = false;
+		const long long Stamp = GameWindowStamp(Storage(), m_ShowAskedPid, &TargetShown);
+		if(TargetShown && Stamp >= m_ShowAskedStamp)
+			GamesLog("game %d is shown", m_ShowAskedPid);
+		else
+		{
+			GamesLog("game %d didn't show itself in 3 s (alive %d, last answer %lld s ago, shown %d): this window stays", m_ShowAskedPid, process_id_alive(m_ShowAskedPid) ? 1 : 0, Stamp ? (long long)time_timestamp() - Stamp : -1LL, TargetShown ? 1 : 0);
+			char aPid[32];
+			str_format(aPid, sizeof(aPid), "%d\n", Me);
+			WriteGamesFile(Storage(), "games/show.txt", aPid);
+			if(!m_GameWindowShown)
+			{
+				m_GameWindowShown = true;
+				Graphics()->SetWindowShown(true);
+				g_Config.m_ClGameHidden = 0;
+			}
+			GameClient()->Echo(Localize("That game is not answering. Click x to close it."));
+		}
+		m_ShowAskedPid = 0;
 	}
 	// which window is shown
 	int Shown = 0;
@@ -5580,6 +5689,8 @@ void CClient::UpdateGames()
 		return;
 	if(ShownMissing)
 	{
+		if(!g_Config.m_ClGameChild)
+			GamesLog("shown window %d is gone or not answering: the main window shows", Shown);
 		// nobody (or a closed one): the main window shows
 		if(!g_Config.m_ClGameChild)
 		{
@@ -5592,6 +5703,7 @@ void CClient::UpdateGames()
 	const bool ShowMe = Shown == Me || (Shown == 0 && !g_Config.m_ClGameChild);
 	if(ShowMe != m_GameWindowShown)
 	{
+		GamesLog("%s (shown window: %d)", ShowMe ? "showing this window" : "hiding this window", Shown);
 		m_GameWindowShown = ShowMe;
 		Graphics()->SetWindowShown(ShowMe);
 		g_Config.m_ClGameHidden = ShowMe ? 0 : 1;
@@ -5613,18 +5725,42 @@ void CClient::Con_GameShow(IConsole::IResult *pResult, void *pUserData)
 {
 	CClient *pSelf = (CClient *)pUserData;
 	char aPid[32];
-	str_format(aPid, sizeof(aPid), "%d\n", pResult->GetInteger(0));
+	const int Pid = pResult->GetInteger(0);
+	str_format(aPid, sizeof(aPid), "%d\n", Pid);
 	WriteGamesFile(pSelf->Storage(), "games/show.txt", aPid);
 	pSelf->m_NextGamesUpdate = 0;
+	GamesLog("show game %d", Pid);
+	if(Pid != process_id())
+	{
+		pSelf->m_ShowAskedPid = Pid;
+		pSelf->m_ShowAskedTime = time_get();
+		pSelf->m_ShowAskedStamp = (long long)time_timestamp() - 1;
+	}
 }
 
 void CClient::Con_GameClose(IConsole::IResult *pResult, void *pUserData)
 {
 	CClient *pSelf = (CClient *)pUserData;
 	char aClose[64];
-	str_format(aClose, sizeof(aClose), "games/close_%d", pResult->GetInteger(0));
+	const int Pid = pResult->GetInteger(0);
+	str_format(aClose, sizeof(aClose), "games/close_%d", Pid);
 	WriteGamesFile(pSelf->Storage(), aClose, "1\n");
 	pSelf->m_NextGamesUpdate = 0;
+	GamesLog("close game %d", Pid);
+	// a child that doesn't close is ended by force after 5 s (the main window only leaves its server, never ended)
+	char aFile[64];
+	str_format(aFile, sizeof(aFile), "games/game_%d.txt", Pid);
+	bool Child = false;
+	if(char *pText = pSelf->Storage()->ReadFileStr(aFile, IStorage::TYPE_SAVE))
+	{
+		// 3rd line: 1 = a game window (child)
+		const char *p = str_find(pText, "\n");
+		p = p ? str_find(p + 1, "\n") : nullptr;
+		Child = p && p[1] == '1' && (p[2] == '\n' || p[2] == '\r');
+		free(pText);
+	}
+	if(Child && Pid != process_id())
+		pSelf->m_vCloseAsked.emplace_back(Pid, time_get());
 }
 
 // TexStudio 4 screens (own use, shown only with the pack tools on). screens_start saves the settings, makes this window

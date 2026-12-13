@@ -47,6 +47,33 @@ bool process_id_alive(int pid)
 #endif
 }
 
+bool process_kill_same_program(int pid)
+{
+	if(pid <= 0 || pid == process_id())
+		return false;
+#if defined(CONF_FAMILY_WINDOWS)
+	HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, FALSE, (DWORD)pid);
+	if(process == nullptr)
+		return false;
+	wchar_t aOther[MAX_PATH * 2], aOwn[MAX_PATH * 2];
+	DWORD OtherSize = (DWORD)(sizeof(aOther) / sizeof(aOther[0]));
+	const bool Same = QueryFullProcessImageNameW(process, 0, aOther, &OtherSize) && GetModuleFileNameW(nullptr, aOwn, (DWORD)(sizeof(aOwn) / sizeof(aOwn[0]))) > 0 && _wcsicmp(aOther, aOwn) == 0;
+	const bool Killed = Same && TerminateProcess(process, 1);
+	CloseHandle(process);
+	return Killed;
+#else
+	char aLink[64], aOther[4096], aOwn[4096];
+	str_format(aLink, sizeof(aLink), "/proc/%d/exe", pid);
+	const ssize_t OtherLen = readlink(aLink, aOther, sizeof(aOther) - 1);
+	const ssize_t OwnLen = readlink("/proc/self/exe", aOwn, sizeof(aOwn) - 1);
+	if(OtherLen <= 0 || OwnLen <= 0)
+		return false;
+	aOther[OtherLen] = '\0';
+	aOwn[OwnLen] = '\0';
+	return str_comp(aOther, aOwn) == 0 && kill(pid, SIGKILL) == 0;
+#endif
+}
+
 #if !defined(CONF_PLATFORM_ANDROID)
 PROCESS process_execute(const char *file, EShellExecuteWindowState window_state, const char **arguments, const size_t num_arguments)
 {

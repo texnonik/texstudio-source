@@ -56,6 +56,7 @@ void CMenus::RenderGamesBar(CUIRect Bar)
 		std::string m_Address;
 		std::string m_Name;
 		bool m_Child;
+		bool m_Stuck;
 	};
 	static std::vector<SGame> s_vGames;
 	static int64_t s_NextRead = 0;
@@ -88,7 +89,9 @@ void CMenus::RenderGamesBar(CUIRect Bar)
 			free(pText);
 			if(vLines.size() < 3)
 				continue;
-			s_vGames.push_back({Pid, vLines[0], vLines[1], vLines[2] == "1"});
+			bool Shown;
+			const long long Stamp = GameWindowStamp(Storage(), Pid, &Shown);
+			s_vGames.push_back({Pid, vLines[0], vLines[1], vLines[2] == "1", Pid != process_id() && (long long)time_timestamp() - Stamp > 5});
 		}
 		std::sort(s_vGames.begin(), s_vGames.end(), [](const SGame &a, const SGame &b) { return a.m_Child != b.m_Child ? !a.m_Child : a.m_Pid < b.m_Pid; });
 	}
@@ -114,7 +117,13 @@ void CMenus::RenderGamesBar(CUIRect Bar)
 			str_copy(aText, pWhat);
 		else
 			str_format(aText, sizeof(aText), "%s: %s", Localize("Main"), pWhat);
-		if(DoButton_Menu(&s_aGameButtons[i], aText, Game.m_Pid == Me, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_L) && Game.m_Pid != Me)
+		if(Game.m_Stuck)
+			str_append(aText, Localize(" (not answering)"));
+		if(Game.m_Stuck)
+			TextRender()->TextColor(1.0f, 0.35f, 0.35f, 1.0f);
+		const bool Clicked = DoButton_Menu(&s_aGameButtons[i], aText, Game.m_Pid == Me, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_L);
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+		if(Clicked && Game.m_Pid != Me)
 		{
 			char aCmd[64];
 			str_format(aCmd, sizeof(aCmd), "game_show %d", Game.m_Pid);

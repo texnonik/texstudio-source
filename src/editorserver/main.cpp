@@ -350,6 +350,9 @@ class CEditorServer
 		bool m_Valid = false;
 	};
 	SBlockStore m_MapStore, m_PrevStore, m_SavedStore;
+	// TexStudio: the quads of every quad layer of m_vMap by (group, layer), read when a person with areas changes quads
+	std::map<std::pair<int, int>, std::vector<uint8_t>> m_MapQuads;
+	bool m_MapQuadsValid = false;
 	std::map<std::string, int64_t> m_ContentCache; // TexStudio: exact MapContent counts by file hash (the decompress-everything check is expensive on big maps)
 
 	void RefreshBlockStore(SBlockStore &Store, const std::vector<uint8_t> &vBytes)
@@ -369,6 +372,7 @@ class CEditorServer
 		}
 		m_vMap.assign(pData, pData + Size);
 		RefreshBlockStore(m_MapStore, m_vMap);
+		m_MapQuadsValid = false;
 	}
 	const std::vector<uint8_t> *FindBaseByHash(const uint8_t *pHash) const
 	{
@@ -1441,11 +1445,8 @@ class CEditorServer
 	// TexStudio: tiles of this layer may change inside the client's areas
 	bool AreaLayer(const SClient *pClient, int Group, int Layer) const
 	{
-		if(pClient->m_Flags & PERM_ZONE)
-			return Group >= 0 && Group < (int)m_vGroupKeys.size(); // an auto zone: every tile layer inside it
-		if(IsGameGroup(Group))
-			return IsGameLayer(Group, Layer);
-		return (pClient->m_Flags & PERM_AREA_GROUPS) && HasGroup(pClient, Group);
+		// TexStudio: inside your areas (zones) every tile layer of every group (it was only with PERM_ZONE)
+		return Group >= 0; // (the group list from the editors isn't needed for areas)
 	}
 
 	void HandleHello(SClient *pClient, CEditorUnpacker &Unpacker)
@@ -1699,7 +1700,8 @@ class CEditorServer
 		const int Layer = pOp[3] | (pOp[4] << 8);
 		// TexStudio: tiles inside your areas (allowed layers) and the areas for everybody (their layers) go through, cell
 		// by cell (one stroke may cross both)
-		const bool Refused = !CanEditGroup(pClient, Group) && !(Kind == OP_TILES && TilesAllowed(pClient, Group, Layer, pOp, OpSize));
+		const bool Refused = !CanEditGroup(pClient, Group) && !(Kind == OP_TILES && TilesAllowed(pClient, Group, Layer, pOp, OpSize)) &&
+				     !(Kind == OP_QUADS && QuadsAllowed(pClient, Group, Layer, pOp, OpSize));
 		// TexStudio: only the host and admins place spawns (game and front layers), and everybody in the Everyone areas
 		// when that is on
 		const bool Spawn = !Refused && Kind == OP_TILES && !(pClient->m_Flags & (PERM_ADMIN | FLAG_OWNER)) && IsGameLayer(Group, Layer) && PlacesSpawn(pOp, OpSize, m_Zone.m_EveryoneSpawns ? PublicAreas() : nullptr);
@@ -2358,9 +2360,117 @@ class CEditorServer
 
 	// TexStudio: every cell of a tile op is inside the client's own areas (when its areas allow this layer) or inside the
 	// Everyone areas (game layers, or every tile layer when that is on)
+	// TexStudio: the quads of the layer now: the last whole-layer quad operation in the log, else the map's
+	void CurrentQuads(int Group, int Layer, const uint8_t **ppData, size_t *pNum)
+	{
+		*ppData = nullptr;
+		*pNum = 0;
+		for(auto It = m_vLog.rbegin(); It != m_vLog.rend(); ++It)
+		{
+			const std::vector<uint8_t> &vOp = It->m_vOp;
+			if(vOp.size() >= 9 && vOp[0] == OP_QUADS && (vOp[1] | (vOp[2] << 8)) == Group && (vOp[3] | (vOp[4] << 8)) == Layer)
+			{
+				*pNum = (vOp.size() - 9) / sizeof(CQuad);
+				*ppData = vOp.data() + 9;
+				return;
+			}
+		}
+		if(!m_MapQuadsValid)
+			ReadMapQuads();
+		auto Found = m_MapQuads.find({Group, Layer});
+		if(Found != m_MapQuads.end())
+		{
+			*pNum = Found->second.size() / sizeof(CQuad);
+			*ppData = Found->second.data();
+		}
+	}
+
+	void ReadMapQuads()
+	{
+		m_MapQuads.clear();
+		m_MapQuadsValid = true;
+		static IStorage *s_pStorage = nullptr;
+		if(s_pStorage == nullptr)
+		{
+			const char *apArgs[] = {"DDNet-EditorServer"};
+			s_pStorage = CreateStorage(IStorage::EInitializationType::BASIC, 1, apArgs);
+			if(s_pStorage == nullptr)
+				return;
+		}
+		char aCwd[IO_MAX_PATH_LENGTH];
+		if(fs_getcwd(aCwd, sizeof(aCwd)) == nullptr)
+			return;
+		char aPath[IO_MAX_PATH_LENGTH];
+		str_format(aPath, sizeof(aPath), "%s/quads_check_%d.tmp", aCwd, process_id());
+		IOHANDLE File = io_open(aPath, IOFLAG_WRITE);
+		if(!File)
+			return;
+		const bool Written = io_write(File, m_vMap.data(), m_vMap.size()) == m_vMap.size();
+		io_close(File);
+		CDataFileReader Reader;
+		if(Written && Reader.Open(s_pStorage, aPath, IStorage::TYPE_ABSOLUTE))
+		{
+			int GroupStart, GroupNum, LayerStart, LayerNum;
+			Reader.GetType(MAPITEMTYPE_GROUP, &GroupStart, &GroupNum);
+			Reader.GetType(MAPITEMTYPE_LAYER, &LayerStart, &LayerNum);
+			for(int g = 0; g < GroupNum; g++)
+			{
+				const CMapItemGroup *pGroup = static_cast<const CMapItemGroup *>(Reader.GetItem(GroupStart + g));
+				if(pGroup == nullptr)
+					continue;
+				for(int l = 0; l < pGroup->m_NumLayers; l++)
+				{
+					const int Item = pGroup->m_StartLayer + l;
+					if(Item < 0 || Item >= LayerNum)
+						continue;
+					const CMapItemLayer *pLayer = static_cast<const CMapItemLayer *>(Reader.GetItem(LayerStart + Item));
+					if(pLayer == nullptr || pLayer->m_Type != LAYERTYPE_QUADS)
+						continue;
+					const CMapItemLayerQuads *pQuads = static_cast<const CMapItemLayerQuads *>(Reader.GetItem(LayerStart + Item));
+					std::vector<uint8_t> &vQuads = m_MapQuads[{g, l}];
+					if(pQuads->m_NumQuads > 0)
+					{
+						const uint8_t *pData = static_cast<const uint8_t *>(Reader.GetData(pQuads->m_Data));
+						const int Size = Reader.GetDataSize(pQuads->m_Data);
+						if(pData != nullptr && Size >= pQuads->m_NumQuads * (int)sizeof(CQuad))
+							vQuads.assign(pData, pData + pQuads->m_NumQuads * sizeof(CQuad));
+						Reader.UnloadData(pQuads->m_Data);
+					}
+				}
+			}
+			Reader.Close();
+		}
+		fs_remove(aPath);
+	}
+
+	// TexStudio: somebody with areas changes a quad layer: every quad added, changed or removed must lie inside their
+	// areas (all 4 corners), or the Everyone areas when they allow all layers
+	bool QuadsAllowed(SClient *pClient, int Group, int Layer, const uint8_t *pOp, size_t OpSize)
+	{
+		if(Group < 0 || OpSize < 9)
+			return false;
+		std::vector<const SEditArea *> vAreas;
+		for(const SEditArea &Area : pClient->m_vAreas)
+			vAreas.push_back(&Area);
+		if(m_Zone.m_EveryoneAll)
+			if(const std::vector<SEditArea> *pPublic = PublicAreas())
+				for(const SEditArea &Area : *pPublic)
+					vAreas.push_back(&Area);
+		if(vAreas.empty())
+			return false;
+		const uint32_t Num = (uint32_t)pOp[5] | ((uint32_t)pOp[6] << 8) | ((uint32_t)pOp[7] << 16) | ((uint32_t)pOp[8] << 24);
+		if(OpSize != 9 + (size_t)Num * sizeof(CQuad))
+			return false;
+		const uint8_t *pOld;
+		size_t NumOld;
+		CurrentQuads(Group, Layer, &pOld, &NumOld);
+		const bool Allowed = QuadChangesInsideAreas(pOld, NumOld, pOp + 9, Num, sizeof(CQuad), vAreas);
+		return Allowed;
+	}
+
 	bool TilesAllowed(const SClient *pClient, int Group, int Layer, const uint8_t *pOp, size_t OpSize) const
 	{
-		if(Group < 0 || Group >= (int)m_vGroupKeys.size())
+		if(Group < 0)
 			return false;
 		std::vector<const SEditArea *> vAreas;
 		if(AreaLayer(pClient, Group, Layer))
@@ -3098,6 +3208,7 @@ public:
 		}
 		io_close(MapFile);
 		m_vMap.assign(static_cast<uint8_t *>(pMapData), static_cast<uint8_t *>(pMapData) + MapSize);
+		m_MapQuadsValid = false;
 		free(pMapData);
 		RefreshBlockStore(m_MapStore, m_vMap);
 		// TexStudio: the saved file is the base of saves that send only the changed parts

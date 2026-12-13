@@ -18,7 +18,8 @@ public:
 	bool IsStarting() const { return m_WaitingForPort; }
 	void Update();
 	void RconAuthIfPossible();
-	void Connect();
+	// TexStudio: pExpectedMap = the map the server must have; another map after joining shows a warning
+	void Connect(const char *pExpectedMap = nullptr);
 	void CancelConnect();
 
 private:
@@ -33,6 +34,8 @@ private:
 	std::chrono::nanoseconds m_StartTime{0};
 	std::chrono::nanoseconds m_NextPortCheck{0};
 	bool m_ConnectRequested = false;
+	char m_aExpectedMap[128] = ""; // TexStudio: checked once after joining
+	bool m_CheckMap = false;
 
 #if !defined(CONF_PLATFORM_ANDROID)
 	PROCESS m_Process = INVALID_PROCESS;

@@ -65,6 +65,7 @@ private:
 	char m_aFoundLetters[128];
 
 	bool AddLayerForLetters();
+	bool SelectExistingLetterLayer(); // TexStudio: co-create without the right to add layers
 	bool AddTextLayer(int Image);
 	void StartAnalyzedTyping();
 	static bool SelectLetterTileset(const char *pFilename, int StorageType, void *pUser);

@@ -17,6 +17,7 @@
 #include <game/client/render.h>
 
 #include <string>
+#include <tuple>
 #include <vector>
 
 constexpr auto SAVES_FILE = "ddnet-saves.txt";
@@ -170,6 +171,8 @@ public:
 	static constexpr float MESSAGE_TEE_PADDING_RIGHT = 0.5f;
 
 	bool IsActive() const { return m_Mode != MODE_NONE; }
+	// TexStudio: the newest chat lines (name, text, age in seconds), oldest first, for the editor's chat
+	void RecentLines(std::vector<std::tuple<std::string, std::string, float>> &vOut, int Max) const;
 	void AddLine(int ClientId, int Team, const char *pLine);
 	void EnableMode(int Team);
 	void DisableMode();

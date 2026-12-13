@@ -51,6 +51,8 @@ public:
 	bool IsCollabMap(const CEditorMap *pMap) const;
 	const char *ServerName() const { return m_aServerName; }
 	bool IsOnline() const { return m_State == EState::ONLINE; }
+	// TexStudio: online without the right to change the map's layers, images and groups (people with areas, no full rights)
+	bool CannotAddLayers() const { return m_State == EState::ONLINE && (!(m_OwnFlags & EditorProtocol::PERM_EDIT_ALL) || AreasOnly()); }
 	bool IsConnecting() const { return m_State == EState::CONNECTING || m_State == EState::AUTHENTICATING || m_State == EState::HOST_WAITING || m_State == EState::HOST_SAVING; }
 	// TexStudio: "Saved by NAME at HH:MM" for the editor's top bar (empty when nobody saved yet or not on co-create)
 	const char *LastSavedText() const { return m_State == EState::ONLINE ? m_aLastSaved : ""; }
@@ -62,6 +64,28 @@ public:
 	void RenderGameGhosts(class CGameClient *pGameClient, const CScreenRect &GroupRect);
 	void DoAreaPickInput(vec2 MouseWorld);
 	bool DoAreaDeleteInput(vec2 MouseWorld);
+	// TexStudio: the game tees drawn in the editor (positions where they last stood); your own can be dragged to teleport
+	vec2 m_aGhostPos[MAX_CLIENTS];
+	bool m_aGhostKnown[MAX_CLIENTS] = {};
+	bool m_DraggingGhost = false;
+	vec2 m_GhostDragPos = vec2(0.0f, 0.0f);
+	bool m_GhostHovered = false;
+	bool DoGhostDragInput(vec2 MouseWorld);
+	static CUi::EPopupMenuFunctionResult PopupTeleport(void *pContext, CUIRect View, bool Active);
+	// TexStudio: teleport spots: each person keeps their own spot per zone (editor/tele_spots.txt, this PC only);
+	// without one a zone's spot is a free place standing on a block nearest its middle
+	std::map<std::string, vec2> m_TeleSpots; // key: server name + tab + zone name, value: world position
+	bool m_TeleSpotsLoaded = false;
+	std::string m_SettingSpotFor; // zone whose spot the next left click on the map sets ("" = not setting)
+	std::string TeleSpotKey(const std::string &Zone) const;
+	void LoadTeleSpots();
+	void SaveTeleSpots();
+	bool ZoneBox(const std::string &Zone, EditorProtocol::SEditArea &Box) const;
+	vec2 ZoneTeleSpot(const std::string &Zone, bool *pOwn = nullptr);
+	void TeleportTo(vec2 World, const char *pPlayerName);
+	void GlideToWorld(vec2 World);
+	bool DoTeleSpotInput(vec2 MouseWorld);
+	void RenderTeleSpots(const CScreenRect &GroupRect);
 	bool IsMovingArea() const { return m_MovingArea || m_ResizingArea; }
 	// TexStudio: several co-create servers at once, one connection object per server, each with its own map tab.
 	// Index 0 is the editor's first one (old file names); the others use editor_collab/<name>_<index>.map
@@ -418,6 +442,13 @@ private:
 	float m_FirewallStart = 0.0f;
 	CUi::SConfirmPopupContext m_FirewallConfirm;
 	bool FirewallReady();
+	// TexStudio: Launch while this TexStudio's local server runs: "close it first?" (Yes = close it and move the game
+	// to the new game server, Cancel = keep it, the new game server opens in a new game window)
+	int m_LocalStage = 0; // 0 nothing asked, 1 question shown, 2 answered (StartHosting goes on)
+	CUi::SConfirmPopupContext m_LocalConfirm;
+	bool m_GameNewSession = false; // the co-create game server opens in a new game window when it is up
+	void UpdateLocalServerQuestion();
+	void AnswerLocalServerQuestion(bool Close);
 
 	CLineInputBuffered<128> m_AddressInput;
 	CLineInputBuffered<EditorProtocol::PASSWORD_LENGTH> m_PasswordInput;

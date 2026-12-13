@@ -210,7 +210,8 @@ void CLayerSpeedup::BrushFlipX()
 
 	for(int y = 0; y < m_Height; y++)
 		for(int x = 0; x < m_Width; x++)
-			AngleFlipX(m_pSpeedupTile[y * m_Width + x].m_Angle);
+			if(m_pTiles[y * m_Width + x].m_Index != 0) // TexStudio: air keeps angle 0 (else it showed numbers)
+				AngleFlipX(m_pSpeedupTile[y * m_Width + x].m_Angle);
 }
 
 void CLayerSpeedup::BrushFlipY()
@@ -224,7 +225,8 @@ void CLayerSpeedup::BrushFlipY()
 
 	for(int y = 0; y < m_Height; y++)
 		for(int x = 0; x < m_Width; x++)
-			AngleFlipY(m_pSpeedupTile[y * m_Width + x].m_Angle);
+			if(m_pTiles[y * m_Width + x].m_Index != 0) // TexStudio: air keeps angle 0 (else it showed numbers)
+				AngleFlipY(m_pSpeedupTile[y * m_Width + x].m_Angle);
 }
 
 void CLayerSpeedup::BrushRotate(float Amount)
@@ -251,7 +253,8 @@ void CLayerSpeedup::BrushRotate(float Amount)
 		for(int x = 0; x < m_Width; ++x)
 			for(int y = m_Height - 1; y >= 0; --y, ++pDst1, ++pDst2)
 			{
-				AdjustAngle(pTempData1[y * m_Width + x].m_Angle);
+				if(pTempData2[y * m_Width + x].m_Index != 0) // TexStudio: only speedup blocks turn, air keeps angle 0
+					AdjustAngle(pTempData1[y * m_Width + x].m_Angle);
 				*pDst1 = pTempData1[y * m_Width + x];
 				*pDst2 = pTempData2[y * m_Width + x];
 			}

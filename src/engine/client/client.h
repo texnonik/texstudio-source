@@ -573,6 +573,12 @@ public:
 	bool m_MultipleGamesWasOn = true;
 	int64_t m_GamesShownMissingSince = 0; // TexStudio: when the shown game window was first seen missing
 	bool m_GameWindowShown = true;
+	// TexStudio multiple games: a game asked to show (it must say "shown" in its file within 3 s, else this one stays)
+	int m_ShowAskedPid = 0;
+	int64_t m_ShowAskedTime = 0;
+	long long m_ShowAskedStamp = 0;
+	// games asked to close: ended by force when still running after 5 s
+	std::vector<std::pair<int, int64_t>> m_vCloseAsked;
 	static void Con_GameNew(IConsole::IResult *pResult, void *pUserData);
 	static void Con_GameShow(IConsole::IResult *pResult, void *pUserData);
 	static void Con_GameClose(IConsole::IResult *pResult, void *pUserData);

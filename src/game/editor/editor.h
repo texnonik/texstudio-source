@@ -926,6 +926,13 @@ public:
 	void CopyAreasToBrush(); // the selected areas of the selected layers and groups into the brush
 	// F5: a copy of the map with the only spawn where the camera is, played on the local server; the editor closes
 	void UpdatePlayTest();
+	bool SavePlayTestCopy(CEditorMap *pMap, ivec2 Spawn);
+	bool SameAsGameMap(const char *pFilename);
+	void KeepPlayTestBase();
+	const CEditorMap *m_pPlayTestMap = nullptr; // the map tab the running play test was made from (only compared, may be closed)
+	ivec2 m_PlayTestSpawn = ivec2(-1, -1); // Shift+F5 spawn of that test
+	bool m_PlayTestResave = false; // that map was saved: write the copy again
+	int m_PlayTestRequest = 0; // 1 = the map as it is, 2 = spawn at the screen middle
 	bool m_PlayTestPending = false; // the number keys: 0 alone, 1 with Ctrl, 2 with Alt, 3 with Shift
 	// "All Q" with several quad layers: every quad of these layers is selected, a drag moves them all
 	std::vector<std::shared_ptr<CLayerQuads>> m_vpAllQuadsLayers;
@@ -1161,23 +1168,10 @@ public:
 	static bool CallbackGoresRulesMap(const char *pFilename, int StorageType, void *pUser);
 	void AdjustBrushSpecialTiles(bool UseNextFree, int AdjustModifiers, int AdjustValue);
 	void SyncBrushSpecialFromGlobals(); // popup number/delay/etc into a single-value brush; multi-value copied brush is left alone
-	// TexStudio: double-tap Ctrl fast-change mode for the brush (ed_ctrl_wheel_fast_change)
-	bool m_FastChangeOn = false;
-	// delay scrolling only while Shift is held (no tap toggle), brush block only;
-	// number scrolling only while Alt is held and wins over Shift-delay if both held
-	bool FastChangeNumberActive() const { return m_FastChangeOn && Input()->AltIsPressed(); }
-	bool FastChangeDelayActive() const { return m_FastChangeOn && !Input()->AltIsPressed() && Input()->ShiftIsPressed(); }
-	int m_FastChangeLastVariant = 0; // 0 type, 1 delay, 2 number at last wheel notch (slow-scroll reset)
-	int64_t m_FastChangeFirstTap = 0; // press time of the first clean Ctrl tap, 0 = none armed
-	bool m_CtrlTapCandidate = false;
-	bool m_CtrlTapDirty = false;
-	bool m_CtrlTapWithShift = false; // Shift held during the tap: can cancel, never arms/activates
-	bool m_CtrlTapWithAlt = false; // Alt held during the tap: can cancel, never arms/activates
-	int64_t m_CtrlTapPressTime = 0;
-	int m_FastChangeSlowAccum = 0; // wheel notches collected while Ctrl is held (slow scrolling)
-	void FastChangeOnInput(const IInput::CEvent &Event);
-	void FastChangeBrushWheel(int Direction); // +1 wheel up, -1 wheel down
-	void FastChangeTooltip();
+	bool m_ChatOpen = false; // TexStudio: the game chat line in the editor (ed_chat_key)
+	CLineInputBuffered<256> m_ChatInput;
+	void RenderEditorChat();
+	bool BrushHasSwitchDelay(); // TexStudio: Ctrl+wheel changes the brush switch delay
 
 private:
 	std::vector<std::unique_ptr<CEditorMap>> m_vpMaps;

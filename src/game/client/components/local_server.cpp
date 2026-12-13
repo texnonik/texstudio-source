@@ -157,8 +157,10 @@ void CLocalServer::RconAuthIfPossible()
 	Client()->RconAuth(DEFAULT_SAVED_RCON_USER, m_aRconPassword, g_Config.m_ClDummy);
 }
 
-void CLocalServer::Connect()
+void CLocalServer::Connect(const char *pExpectedMap)
 {
+	str_copy(m_aExpectedMap, pExpectedMap ? pExpectedMap : "");
+	m_CheckMap = false;
 	// The server reports its port asynchronously, so connect as soon as it is known
 	m_ConnectRequested = true;
 	if(m_Port == 0 && !m_WaitingForPort)
@@ -195,6 +197,8 @@ void CLocalServer::Update()
 		if(m_WaitingForPort)
 		{
 			const std::chrono::nanoseconds Waiting = time_get_nanoseconds() - m_StartTime;
+			// TexStudio: wait up to 30 s while the server runs (a big map takes a while); falling back to
+			// port 8303 after 5 s joined whatever old server was there (e.g. one with Tutorial)
 			if(Waiting > std::chrono::seconds(5) && !IsServerRunning())
 			{
 				// The Android server service only starts running asynchronously, so give
@@ -206,7 +210,7 @@ void CLocalServer::Update()
 					Client()->AddWarning(SWarning(Localize("Server could not be started")));
 				}
 			}
-			else if(Waiting > std::chrono::seconds(5))
+			else if(Waiting > std::chrono::seconds(30))
 			{
 				// The server is running but never reported its port, could lack
 				// permissions to write port file.
@@ -230,7 +234,25 @@ void CLocalServer::Update()
 			m_ConnectRequested = false;
 			char aAddress[32];
 			str_format(aAddress, sizeof(aAddress), "localhost:%d", m_Port);
-			GameClient()->m_Menus.Connect(aAddress);
+			// TexStudio: the editor's play test leaves the current server at once (no "new session?" or
+			// "disconnect?" question, which stopped the join while you were already in a game)
+			if(m_aExpectedMap[0] != 0)
+				Client()->Connect(aAddress);
+			else
+				GameClient()->m_Menus.Connect(aAddress);
+			m_CheckMap = m_aExpectedMap[0] != 0;
+		}
+	}
+
+	// TexStudio: after joining our server, make sure it plays the expected map
+	if(m_CheckMap && Client()->State() == IClient::STATE_ONLINE && Client()->ServerAddress().port == m_Port && GameClient()->Map()->BaseName()[0] != 0)
+	{
+		m_CheckMap = false;
+		if(str_comp(GameClient()->Map()->BaseName(), m_aExpectedMap) != 0)
+		{
+			char aBuf[256];
+			str_format(aBuf, sizeof(aBuf), "The local server plays the map %s, not the test map %s.", GameClient()->Map()->BaseName(), m_aExpectedMap);
+			Client()->AddWarning(SWarning(aBuf));
 		}
 	}
 }

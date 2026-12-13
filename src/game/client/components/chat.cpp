@@ -1349,6 +1349,21 @@ bool CChat::GhostTabComplete(bool ShiftPressed)
 
 // ----- send functions -----
 
+void CChat::RecentLines(std::vector<std::tuple<std::string, std::string, float>> &vOut, int Max) const
+{
+	vOut.clear();
+	for(int i = 0; i < MAX_LINES && (int)vOut.size() < Max; i++)
+	{
+		const CLine &Line = m_aLines[((m_CurrentLine - i) % MAX_LINES + MAX_LINES) % MAX_LINES];
+		if(!Line.m_Initialized || Line.m_aText[0] == '\0')
+			break;
+		if(Line.m_ClientId < 0) // TexStudio: only what players wrote (no server / system lines)
+			continue;
+		vOut.emplace_back(Line.m_aName, Line.m_aText, (float)(time() - Line.m_Time) / (float)time_freq());
+	}
+	std::reverse(vOut.begin(), vOut.end());
+}
+
 void CChat::SendChat(int Team, const char *pLine)
 {
 	// don't send empty messages
