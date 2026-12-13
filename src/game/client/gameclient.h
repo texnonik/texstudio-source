@@ -720,6 +720,8 @@ public:
 	int CurrentRaceTime() const;
 
 	bool IsTeamPlay() const;
+	// TexStudio: grenade path / explode timer only in /practice or on a server on this PC
+	bool PracticeToolsAllowed() const;
 	int MinTeamSize() const;
 	int MaxTeamSize() const;
 	bool IsWorldPaused() const;

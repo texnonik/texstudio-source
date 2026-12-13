@@ -234,7 +234,7 @@ void CPlayers::RenderHookCollLine(
 	// show where a grenade would fly, same steps as the projectile
 	const int ActiveWeapon = GameClient()->m_aClients[ClientId].m_IsPredicted ? GameClient()->m_aClients[ClientId].m_Predicted.m_ActiveWeapon : Player.m_Weapon;
 	const float GrenadeAlpha = g_Config.m_ClHookCollAlpha / 100.0f;
-	if(g_Config.m_ClShowGrenadePath && Local && RenderHookCollPlayer && ActiveWeapon == WEAPON_GRENADE && GrenadeAlpha > 0.0f)
+	if(g_Config.m_ClShowGrenadePath && Local && RenderHookCollPlayer && GameClient()->PracticeToolsAllowed() && ActiveWeapon == WEAPON_GRENADE && GrenadeAlpha > 0.0f)
 	{
 		const float GrenadeCurvature = PlayerCore.m_Tuning.m_GrenadeCurvature;
 		const float GrenadeSpeed = PlayerCore.m_Tuning.m_GrenadeSpeed;

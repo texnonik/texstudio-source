@@ -1091,6 +1091,8 @@ public:
 	void RenderSounds(CUIRect Toolbox);
 	void RenderModebar(CUIRect View);
 	void RenderStatusbar(CUIRect View, CUIRect *pTooltipRect);
+	// TexStudio: the whole status bar (a long tooltip covers the History / Server settings / Envelopes buttons)
+	CUIRect m_StatusBarRect = {0.0f, 0.0f, 0.0f, 0.0f};
 	void RenderTooltip(CUIRect TooltipRect);
 
 	void RenderMapSettingsErrorDialog();

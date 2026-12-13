@@ -182,8 +182,9 @@ bool CEditorLang::Lookup(const char *pText, std::string &Out) const
 				continue;
 			}
 			const std::string &Value = vCaptures[c++];
-			auto ItValue = m_Exact.find(Value);
-			Out += ItValue != m_Exact.end() && ItValue->second.find('%') == std::string::npos ? ItValue->second : Value;
+			// a value is translated too when known, also when it is itself a filled-in template (shorter, so this ends)
+			std::string Sub;
+			Out += Value.size() < str_length(pText) && Lookup(Value.c_str(), Sub) && Sub.find('%') == std::string::npos ? Sub : Value;
 		}
 		return true;
 	}

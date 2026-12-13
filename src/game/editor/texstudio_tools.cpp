@@ -1960,20 +1960,18 @@ void CEditor::DoToolbarTexStudio(CUIRect &ToolbarBottom)
 			"Take a screenshot of the whole map (or of the selected area), without the game layers and sounds, in the size you choose with a right click. It is saved in the screenshots folder.",
 			"Drag parts: generate drag parts like dragpart.map in the selected areas: the dragger runs on the stepping ceiling, the frozen tee is in the pool under it (evil teles, windows, platforms, stoppers), each part ends in a shaft and a hole into the next part, with a time checkpoint at the start and end of each part. While selecting: drag selects, shift+drag deselects, a right click on the map makes the parts in all selected areas. Right click on this button deselects the areas and removes the drawn ways.",
 			"Copy areas: the first click (or key) starts selecting areas (drag selects, shift+drag deselects), a right click on the map or the next click copies the selected areas of all selected layers and groups (tiles, game layer and quads) into the brush. Right click on this button deselects the areas.",
-			"Video help: choose English or Russian, then the buttons that have a video light up (also Co-create); a click on one opens its part of the YouTube video. The menu also opens the video about all buttons. This button again, a right click or Esc ends it.",
+			"Video help: a click turns it on, all buttons light up: yellow ones (also Co-create) have a video, a click on one opens it; blue ones have no video yet. Hovering a button shows what it does and how to put it on a key. A right click on this button picks the language or the video about all buttons. This button again, a right click anywhere or Esc ends it.",
 			"Autorule: opens a menu: New template, or Edit / Delete a saved set. New template makes group \"Autorule\" with a grass_main template and an empty layer; pick your tileset for that layer and draw your tiles on the same places. The next press makes the automapper rules for your tileset (editor/automap/<tileset>.rules, a new set each time, or the edited set again) and deletes the template and grass_main.",
 			"Race parts: the first press selects areas (drag selects, shift+drag deselects), pressing again opens the window that turns each area into a closed rocket race course: the outline becomes the wall, the way goes from one end of the shape to the other (grenade boosts, shoot under, double grenade, hook swings, landings), checked with the game's own physics so it can be finished. Ctrl+Z undoes it. Right click turns it off.",
 			"Gores gen: like Race parts, for gores. The first press starts drawing the way and opens the window (or select areas there); a right click on the map makes the course: tunnels with freeze along the walls and unhook parts, played with hook, jumps and falls only and checked with the game's own physics (the tee never touches the freeze). Its own settings and presets, and Rules from a map: measure a map (this one or a file) and make new parts like it. Ctrl+Z undoes it. Right click turns it off.",
 			"Speed parts (your own tool, with the pack tools): the first press starts drawing the way and opens the window. Draw from where the tee starts standing to the end; a right click on the map builds a speed course along it like the Celeste room: voids (freeze, no gravity, speedup), up voids, bounce pads, refill orbs and spiky islands, placed where the tee really flies and checked with timing slack for every jump. The looks are copied from the same pieces already in the map. Ctrl+Z undoes it. Right click turns it off.",
 			"Coordinates: while on, Ctrl+C copies the tile position under the mouse as text (like \"696 77\") to paste anywhere, and Ctrl+V with such a position in the clipboard moves the camera there. Off: Ctrl+C / Ctrl+V work as before."};
-		if(aPlaceOf[b] < 0)
-		{
+		// the key shows over the button while hovering; how to put a button on a key is told only while video
+		// help is on (rebinding works always)
+		if(s_InfoLang >= 0 && b != TB_INFO)
+			str_format(aaTip[b], sizeof(aaTip[b]), "%s To put it on a key: hover the button and press 1-0 (also with Ctrl, Alt or Shift).", s_apTips[b]);
+		else
 			str_copy(aaTip[b], s_apTips[b]);
-			continue;
-		}
-		char aKey[16];
-		UiKeyName(aPlaceOf[b], aKey, sizeof(aKey));
-		str_format(aaTip[b], sizeof(aaTip[b]), "%s Key: %s. Hover a button and press any key (1-0, with Ctrl, Alt or Shift) to put it on that key.", s_apTips[b], aKey);
 	}
 
 	static int s_aTbIds[NUM_TB] = {};
@@ -2068,6 +2066,7 @@ void CEditor::DoToolbarTexStudio(CUIRect &ToolbarBottom)
 		return;
 	}
 
+	bool InfoRightClick = false;
 	for(int b = 0; b < NUM_TB; b++)
 	{
 		if(s_aTbHidden[b])
@@ -2075,9 +2074,19 @@ void CEditor::DoToolbarTexStudio(CUIRect &ToolbarBottom)
 		CUIRect *pButton = &aRect[b];
 		void *pId = &s_aTbIds[b];
 		// video help: the buttons on keys 1 to Ctrl+5 light up, a click shows the links of that button
+		if(s_InfoLang >= 0 && b != TB_INFO && !VideoHelpHasLink(s_apTbNames[b]))
+		{
+			// no video for it yet: lit in blue, the hint tells what it does and how to put it on a key
+			DoButton_FontIcon(pId, s_apTbIcons[b], 1, pButton, BUTTONFLAG_LEFT, aaTip[b], IGraphics::CORNER_ALL);
+			const float Pulse = 0.3f + 0.15f * std::sin((float)Client()->GlobalTime() * 4.0f);
+			pButton->Draw(ColorRGBA(0.3f, 0.65f, 1.0f, Pulse), IGraphics::CORNER_ALL, 3.0f);
+			continue;
+		}
 		if(s_InfoLang >= 0 && b != TB_INFO && VideoHelpHasLink(s_apTbNames[b]))
 		{
-			const int InfoClicked = DoButton_FontIcon(pId, s_apTbIcons[b], 1, pButton, BUTTONFLAG_LEFT, s_InfoLang == 1 ? "Нажмите, чтобы посмотреть видео об этой кнопке." : "Click to see the video about this button.", IGraphics::CORNER_ALL);
+			static char s_aaVideoTip[NUM_TB][1100];
+			str_format(s_aaVideoTip[b], sizeof(s_aaVideoTip[b]), "%s Click: see its video.", aaTip[b]);
+			const int InfoClicked = DoButton_FontIcon(pId, s_apTbIcons[b], 1, pButton, BUTTONFLAG_LEFT, s_aaVideoTip[b], IGraphics::CORNER_ALL);
 			const float Pulse = 0.3f + 0.15f * std::sin((float)Client()->GlobalTime() * 4.0f);
 			pButton->Draw(ColorRGBA(1.0f, 0.85f, 0.2f, Pulse), IGraphics::CORNER_ALL, 3.0f);
 			if(InfoClicked)
@@ -2088,11 +2097,23 @@ void CEditor::DoToolbarTexStudio(CUIRect &ToolbarBottom)
 		{
 		case TB_INFO:
 		{
+			// click: on (in the editor's language) / off; right click: language menu
 			const int InfoResult = DoButton_FontIcon(pId, s_apTbIcons[b], s_InfoLang >= 0, pButton, BUTTONFLAG_LEFT | BUTTONFLAG_RIGHT, aaTip[b], IGraphics::CORNER_ALL);
-			if(InfoResult == 2 || (InfoResult == 1 && s_InfoLang >= 0))
-				s_InfoLang = -1;
-			else if(InfoResult == 1)
+			if(s_InfoLang >= 0)
+				pButton->Draw(ColorRGBA(1.0f, 0.85f, 0.2f, 0.45f), IGraphics::CORNER_ALL, 3.0f);
+			if(InfoResult == 1)
 			{
+				if(s_InfoLang >= 0)
+					s_InfoLang = -1;
+				else
+				{
+					s_InfoLang = m_Lang.Active() ? 1 : 0;
+					LoadInfoLinks(Storage());
+				}
+			}
+			else if(InfoResult == 2)
+			{
+				InfoRightClick = true;
 				static SPopupMenuId s_PopupInfoLanguageId;
 				Ui()->DoPopupMenu(&s_PopupInfoLanguageId, aTarget[b].x, aTarget[b].y + aTarget[b].h, 120.0f, 68.0f, this, PopupInfoLanguage);
 			}
@@ -2399,6 +2420,10 @@ void CEditor::DoToolbarTexStudio(CUIRect &ToolbarBottom)
 		}
 		}
 	}
+
+	// video help: a right click anywhere (not in a menu, not on the video help button) ends it
+	if(s_InfoLang >= 0 && !InfoRightClick && Ui()->MouseButtonClicked(1) && !Ui()->IsPopupOpen())
+		s_InfoLang = -1;
 
 	// right click on a button turns it off (the screenshot button keeps its settings menu there)
 	// Alt + right click: on a button turns it off, elsewhere turns every tool off (not the smooth camera setting)

@@ -80,7 +80,7 @@ ColorRGBA CFreezeBars::GrenadeTimerColor(float Progress)
 
 float CFreezeBars::GrenadeTimerProgress(int ClientId)
 {
-	if(!g_Config.m_ClShowGrenadeTimer)
+	if(!g_Config.m_ClShowGrenadeTimer || !GameClient()->PracticeToolsAllowed())
 		return 0.0f;
 
 	// the own grenade that explodes first: follow its path like the server does and stop at the first block it hits

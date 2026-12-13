@@ -831,7 +831,7 @@ void CEditor::DoToolbarLayers(CUIRect ToolBar)
 		// undo/redo group
 		ToolbarTop.VSplitLeft(24.0f, &Button, &ToolbarTop);
 		static int s_UndoButton = 0;
-		if(DoButton_FontIcon(&s_UndoButton, FontIcon::UNDO, 0, &Button, BUTTONFLAG_LEFT, "[Ctrl+Z] Undo the last action. With nothing left to undo it goes back to the saved steps of this map (the last 20, also after closing it).", IGraphics::CORNER_L))
+		if(DoButton_FontIcon(&s_UndoButton, FontIcon::UNDO, 0, &Button, BUTTONFLAG_LEFT, "[Ctrl+Z] Undo. With nothing left, goes back through this map's last 20 saved steps.", IGraphics::CORNER_L))
 		{
 			if(Map()->m_EditorHistory.CanUndo())
 				Map()->m_EditorHistory.Undo();
@@ -4210,6 +4210,7 @@ void CEditor::RenderModebar(CUIRect View)
 
 void CEditor::RenderStatusbar(CUIRect View, CUIRect *pTooltipRect)
 {
+	m_StatusBarRect = View;
 	CUIRect Button;
 	View.VSplitRight(100.0f, &View, &Button);
 	if(DoButton_Editor(&m_QuickActionEnvelopes, m_QuickActionEnvelopes.Label(), m_QuickActionEnvelopes.Color(), &Button, BUTTONFLAG_LEFT, m_QuickActionEnvelopes.Description()))
@@ -4251,10 +4252,40 @@ void CEditor::RenderTooltip(CUIRect TooltipRect)
 	else
 		str_copy(aBuf, m_Lang.Translate(m_aTooltip));
 
+	// TexStudio: the whole text is shown: too long for its place = it covers the buttons on the right,
+	// longer than the whole bar = a box over the map with the text in several lines
+	const float FontSize = 10.0f;
+	const float Width = TextRender()->TextWidth(FontSize, aBuf);
+	if(Width > TooltipRect.w && m_StatusBarRect.w > TooltipRect.w && m_StatusBarRect.w > 50.0f && m_StatusBarRect.w < 100000.0f)
+	{
+		if(Width <= m_StatusBarRect.w)
+		{
+			// cover only as many buttons as needed (each is 100 wide with a 10 gap), from the left one
+			float CoverW = TooltipRect.w;
+			while(CoverW < Width && CoverW + 110.0f <= m_StatusBarRect.w + 1.0f)
+				CoverW += 110.0f;
+			CoverW = std::min(CoverW, m_StatusBarRect.w);
+			TooltipRect.w = CoverW;
+			TooltipRect.Draw(ColorRGBA(0.12f, 0.12f, 0.14f, 1.0f), IGraphics::CORNER_ALL, 3.0f);
+		}
+		else
+		{
+			const float LineWidth = m_StatusBarRect.w - 8.0f;
+			const STextBoundingBox Box = TextRender()->TextBoundingBox(FontSize, aBuf, -1, LineWidth);
+			const float BoxH = Box.m_H + 8.0f;
+			// above the status bar when it is in the lower half of the screen, else under it
+			const bool Up = m_StatusBarRect.y > Ui()->Screen()->h / 2.0f;
+			CUIRect BoxRect = {m_StatusBarRect.x, Up ? m_StatusBarRect.y + m_StatusBarRect.h - BoxH : m_StatusBarRect.y, m_StatusBarRect.w, BoxH};
+			BoxRect.Draw(ColorRGBA(0.12f, 0.12f, 0.14f, 0.95f), IGraphics::CORNER_ALL, 3.0f);
+			TextRender()->Text(BoxRect.x + 4.0f, BoxRect.y + 4.0f, FontSize, aBuf, LineWidth);
+			return;
+		}
+	}
+
 	SLabelProperties Props;
 	Props.m_MaxWidth = TooltipRect.w;
 	Props.m_EllipsisAtEnd = true;
-	Ui()->DoLabel(&TooltipRect, aBuf, 10.0f, TEXTALIGN_ML, Props);
+	Ui()->DoLabel(&TooltipRect, aBuf, FontSize, TEXTALIGN_ML, Props);
 }
 
 void CEditor::DoEditorDragBar(CUIRect View, CUIRect *pDragBar, EDragSide Side, float *pValue, float MinValue, float MaxValue)
@@ -4737,7 +4768,8 @@ void CEditor::Render()
 
 	Ui()->MapScreen();
 
-	CUIRect TooltipRect;
+	CUIRect TooltipRect = {0.0f, 0.0f, 0.0f, 0.0f};
+	m_StatusBarRect = {0.0f, 0.0f, 0.0f, 0.0f};
 	if(m_GuiActive)
 	{
 		m_InToolbar = true;

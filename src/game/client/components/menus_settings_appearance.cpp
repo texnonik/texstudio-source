@@ -933,6 +933,14 @@ void CMenus::RenderSettingsTexStudio(CUIRect MainView)
 
 		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClShowGrenadePath, "Show grenade path while the hook collision key (E) is held", &g_Config.m_ClShowGrenadePath, &LeftView, LineSize);
 		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClShowGrenadeTimer, "Show grenade explode timer (bar left of your tee)", &g_Config.m_ClShowGrenadeTimer, &LeftView, LineSize);
+		{
+			CUIRect Note;
+			LeftView.HSplitTop(LineSize, &Note, &LeftView);
+			Note.VSplitLeft(20.0f, nullptr, &Note);
+			TextRender()->TextColor(0.7f, 0.7f, 0.7f, 1.0f);
+			Ui()->DoLabel(&Note, Localize("Works only in /practice or on a local server"), 12.0f, TEXTALIGN_ML);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+		}
 		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClCrosshairGlow, Localize("Show crosshair glow"), &g_Config.m_ClCrosshairGlow, &LeftView, LineSize);
 		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClSpecCenterCross, Localize("Show middle cross when spectating"), &g_Config.m_ClSpecCenterCross, &LeftView, LineSize);
 		DoButton_CheckBoxAutoVMarginAndSet(&g_Config.m_ClSpecCursorAll, Localize("Show all players' cursors when spectating"), &g_Config.m_ClSpecCursorAll, &LeftView, LineSize);

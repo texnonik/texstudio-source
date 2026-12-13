@@ -987,6 +987,24 @@ int CGameClient::CurrentRaceTime() const
 	return (Client()->GameTick(g_Config.m_ClDummy) - m_LastRaceTick) / Client()->GameTickSpeed();
 }
 
+bool CGameClient::PracticeToolsAllowed() const
+{
+	static constexpr unsigned char s_aLoopbackV6[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+	if(Client()->State() == IClient::STATE_ONLINE)
+	{
+		const NETADDR &Addr = Client()->ServerAddress();
+		if((Addr.type & (NETTYPE_IPV4 | NETTYPE_WEBSOCKET_IPV4)) != 0 && Addr.ip[0] == 127)
+			return true;
+		if((Addr.type & (NETTYPE_IPV6 | NETTYPE_WEBSOCKET_IPV6)) != 0 && mem_comp(Addr.ip, s_aLoopbackV6, sizeof(s_aLoopbackV6)) == 0)
+			return true;
+	}
+	const int LocalId = m_Snap.m_LocalClientId;
+	if(LocalId < 0 || LocalId >= MAX_CLIENTS)
+		return false;
+	const CSnapState::CCharacterInfo &Char = m_Snap.m_aCharacters[LocalId];
+	return Char.m_HasExtendedDisplayInfo && (Char.m_ExtendedData.m_Flags & CHARACTERFLAG_PRACTICE_MODE) != 0;
+}
+
 bool CGameClient::IsTeamPlay() const
 {
 	return m_Snap.m_pGameInfoObj &&
